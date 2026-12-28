@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FoxTool (bêta)
 // @namespace    https://github.com/Dwakoz
-// @version      1.37.0
+// @version      1.37.1
 // @description  Extension communautaire pour Sim Companies, développée par le joueur TAMED FOX. Calculateur XP, badges VWAP, prix du marché, bloc-notes, calculatrice et personnalisation.
 // @author       TAMED FOX
 // @match        https://www.simcompanies.com/*
@@ -2806,6 +2806,10 @@
         'Game in English: first support for VWAP badges and buildings (to be confirmed).',
       ],
     },
+    '1.37.1': {
+      fr: ['Correctif : la phase économique pouvait rester absente du menu pendant 30 minutes après l\'installation.'],
+      en: ['Fix: the economic phase could stay missing from the menu for 30 minutes after installing.'],
+    },
   };
 
   // Panneau « Nouveautés » : historique complet des changements, consultable
@@ -3231,6 +3235,8 @@
     writeDurable(WATCH_KEY, JSON.stringify(watch));
   }
 
+  const PHASE_UNKNOWN_POLL_MS = 60 * 1000; // rien à afficher encore : on n'attend pas une demi-heure
+
   const NEW_WATCH_ITEM = { below: null, above: null, firedBelow: false, firedAbove: false, seenEvent: null };
 
   function toggleFavorite(kind) {
@@ -3340,10 +3346,20 @@
         .then(([events, names]) => checkWatchedEvents(events, names))
         .catch(fail('événements'));
     }
-    if (claimPoll(`phase:${realmId}`, SLOW_POLL_MS)) {
+    // Tant que la phase n'est pas connue, on réessaie vite : une réponse perdue
+    // (page rechargée trop tôt, SimcoTools en panne) laissait le menu vide 30 min.
+    const phaseKey = `phase:${realmId}`;
+    const interval = loadPhase(realmId) ? SLOW_POLL_MS : PHASE_UNKNOWN_POLL_MS;
+    if (canRetry(phaseKey) && claimPoll(phaseKey, interval)) {
       fetchRealmPhase(realmId)
-        .then((phase) => rememberPhase(realmId, phase))
-        .catch(fail('phase'));
+        .then((phase) => {
+          noteSuccess(phaseKey);
+          rememberPhase(realmId, phase);
+        })
+        .catch((err) => {
+          noteFailure(phaseKey);
+          fail('phase')(err);
+        });
     } else renderMenuPhase();
   }
 
