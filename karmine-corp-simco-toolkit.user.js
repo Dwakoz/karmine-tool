@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FoxTool (bêta)
 // @namespace    https://github.com/Dwakoz
-// @version      1.33.1
+// @version      1.35.0
 // @description  Extension communautaire pour Sim Companies, développée par le joueur TAMED FOX. Calculateur XP, modérateurs FR et plus à venir.
 // @author       TAMED FOX
 // @match        https://www.simcompanies.com/*
@@ -40,7 +40,7 @@
   // dépendent de la langue choisie — réévalués à chaque reconstruction du
   // menu (au démarrage, et après un changement de langue).
   function getMenuItems() {
-    return [
+    const items = [
       {
         id: 'moderators',
         label: t('menu.moderators'),
@@ -123,6 +123,20 @@
         },
       },
     ];
+    // Bouton XP masqué : le calculateur reste accessible depuis le menu
+    // (entrée ajoutée seulement dans ce cas, pour ne pas changer l'ordre habituel).
+    if (!loadSettings().showXpButton) {
+      const afterBuildings = items.findIndex((item) => item.id === 'buildings') + 1;
+      items.splice(afterBuildings, 0, {
+        id: 'xp',
+        label: t('xp.title'),
+        onSelect: () => {
+          openPanel('kc-xp-panel');
+          if (document.getElementById('kc-xp-panel')?.classList.contains('kc-open')) refreshXpData();
+        },
+      });
+    }
+    return items;
   }
 
   // --- Paramètres persistants ---
@@ -183,26 +197,174 @@
     exchangeResourceIconBgColor: '#333333',
     exchangeResourceIconBgColorAlpha: 100,
     hideBuildingOverlay: false,
+    showXpButton: true,
     notifyBuildingsEnabled: false,
   };
 
-  function loadSettings() {
+  // --- Stockage durable ---
+  //
+  // Tout ce que le joueur a configuré lui-même (réglages, fond d'écran,
+  // niveaux des bâtiments, notes, calculatrice) vit dans le stockage de
+  // Tampermonkey : il survit à un nettoyage des cookies ou à une déconnexion,
+  // contrairement au localStorage du site. Le localStorage sert de repli et,
+  // à la première lecture, de source pour reprendre les anciennes données.
+  const HAS_GM_STORAGE = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+
+  function readLocal(key) {
     try {
-      const raw = localStorage.getItem(SETTINGS_KEY);
-      return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_SETTINGS };
+      return localStorage.getItem(key);
     } catch (err) {
-      return { ...DEFAULT_SETTINGS };
+      return null; // stockage du site bloqué
     }
   }
 
-  function saveSettings(patch) {
-    const settings = { ...loadSettings(), ...patch };
+  function writeLocal(key, raw) {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      localStorage.setItem(key, raw);
+      return true;
     } catch (err) {
-      // stockage indisponible : le réglage ne sera pas mémorisé, sans gravité
+      return false; // quota plein ou stockage bloqué
     }
-    return settings;
+  }
+
+  function readDurable(key) {
+    if (HAS_GM_STORAGE) {
+      try {
+        const raw = GM_getValue(key, null);
+        if (typeof raw === 'string') return raw === '' ? null : raw; // '' = valeur retirée volontairement
+        const legacy = readLocal(key);
+        if (legacy != null) GM_setValue(key, legacy); // reprise des données d'avant la v1.35
+        return legacy;
+      } catch (err) {
+        // stockage Tampermonkey indisponible : on passe au repli
+      }
+    }
+    return readLocal(key);
+  }
+
+  // mirror : garde aussi une copie dans le localStorage (inutile pour une
+  // image de plusieurs Mo, qui prendrait la place dont le jeu a besoin).
+  function writeDurable(key, raw, { mirror = true } = {}) {
+    let ok = false;
+    if (HAS_GM_STORAGE) {
+      try {
+        GM_setValue(key, raw);
+        ok = true;
+      } catch (err) {
+        ok = false;
+      }
+    }
+    if (mirror || !ok) return writeLocal(key, raw) || ok;
+    removeLocal(key);
+    return ok;
+  }
+
+  function removeLocal(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch (err) {
+      // rien à faire de plus
+    }
+  }
+
+  function removeDurable(key) {
+    if (HAS_GM_STORAGE) {
+      try {
+        GM_setValue(key, '');
+      } catch (err) {
+        // rien à faire de plus
+      }
+    }
+    removeLocal(key);
+  }
+
+  function parseJson(raw, fallback) {
+    try {
+      const value = raw == null ? null : JSON.parse(raw);
+      return value == null ? fallback : value;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  // Ne garde que les réglages connus et bien formés. Indispensable depuis
+  // qu'on peut importer un fichier : ces valeurs finissent dans du HTML et du
+  // CSS, un fichier piégé pourrait sinon injecter du code dans la page du jeu.
+  function sanitizeSettings(raw) {
+    const clean = {};
+    if (!raw || typeof raw !== 'object') return clean;
+    Object.keys(DEFAULT_SETTINGS).forEach((key) => {
+      const value = raw[key];
+      const reference = DEFAULT_SETTINGS[key];
+      if (key === 'language') {
+        if (value === 'fr' || value === 'en') clean[key] = value;
+      } else if (typeof reference === 'boolean') {
+        if (typeof value === 'boolean') clean[key] = value;
+      } else if (typeof reference === 'number') {
+        const max = key === 'colorFilterHue' ? 360 : 100;
+        if (typeof value === 'number' && Number.isFinite(value)) clean[key] = Math.min(max, Math.max(0, Math.round(value)));
+      } else if (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) {
+        clean[key] = value;
+      }
+    });
+    return clean;
+  }
+
+  // Les réglages sont gardés en mémoire : l'aperçu est immédiat, et deux
+  // changements rapprochés ne peuvent plus s'écraser l'un l'autre.
+  const SETTINGS_SAVE_DELAY_MS = 300;
+  let settingsCache = null;
+  let pendingSettings = {}; // modifications pas encore écrites
+  let settingsSaveTimer = null;
+
+  function loadSettings() {
+    if (!settingsCache) {
+      settingsCache = { ...DEFAULT_SETTINGS, ...sanitizeSettings(parseJson(readDurable(SETTINGS_KEY), {})) };
+    }
+    return settingsCache;
+  }
+
+  function flushSettings() {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+    if (Object.keys(pendingSettings).length === 0) return;
+    pendingSettings = {};
+    writeDurable(SETTINGS_KEY, JSON.stringify(settingsCache));
+  }
+
+  function saveSettings(patch) {
+    settingsCache = { ...loadSettings(), ...patch };
+    pendingSettings = { ...pendingSettings, ...patch };
+    flushSettings();
+    return settingsCache;
+  }
+
+  // Pour les curseurs : effet immédiat, écriture une fois le geste terminé.
+  function saveSettingsSoon(patch) {
+    settingsCache = { ...loadSettings(), ...patch };
+    pendingSettings = { ...pendingSettings, ...patch };
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = setTimeout(flushSettings, SETTINGS_SAVE_DELAY_MS);
+  }
+
+  function applyAllCustomization() {
+    applyColorFilter();
+    applyChatColors();
+    applyCustomBackground();
+    applyMapOverlayVisibility();
+    applyXpButtonVisibility();
+    applyDynamicFavicon(lastKnownLevel);
+  }
+
+  // Réglage modifié dans un autre onglet du jeu : on l'adopte ici aussi,
+  // sinon le prochain changement fait dans cet onglet l'effacerait.
+  if (typeof GM_addValueChangeListener === 'function') {
+    GM_addValueChangeListener(SETTINGS_KEY, (name, oldValue, newValue, remote) => {
+      if (!remote) return;
+      settingsCache = { ...DEFAULT_SETTINGS, ...sanitizeSettings(parseJson(newValue, {})), ...pendingSettings };
+      applyAllCustomization();
+      refreshMenuList();
+    });
   }
 
   // --- Traduction (FR/EN) ---
@@ -355,15 +517,22 @@
       'xp.historyTitle': 'Historique (12h)',
       'xp.historyEmpty': 'Pas encore assez de données — reviens dans quelques minutes.',
       'customization.title': 'Personnalisation',
-      'customization.export': 'Exporter mes réglages',
-      'customization.import': 'Importer mes réglages',
+      'customization.export': 'Exporter ma sauvegarde',
+      'customization.import': 'Importer une sauvegarde',
+      'customization.exportNotes': 'Inclure mes notes',
       'customization.backupHint':
-        "Sauvegarde tous tes réglages de personnalisation dans un fichier sur ton ordinateur. Utile si une mise à jour du jeu (ou un nettoyage du navigateur) vide le stockage local — tu pourras les réimporter d'un clic plutôt que tout reconfigurer à la main.",
+        "Un seul fichier avec tes réglages, ton fond d'écran, les niveaux de tes bâtiments et tes notes. Décoche « Inclure mes notes » si tu veux partager tes couleurs avec un autre joueur.",
+      'duplicate.title': 'FoxTool est installé deux fois',
+      'duplicate.text':
+        "Une autre copie (sans doute l'ancien « Karmine Tool ») tourne déjà. Ouvre Tampermonkey → Tableau de bord, supprime l'ancienne, puis recharge la page.",
       'customization.colorFilter': 'Filtre de couleur sur le jeu',
       'customization.colorFilterHint':
         "Teinte globale appliquée sur le jeu (pas sur cet outil). Le jeu n'ayant pas de palette centralisée, c'est un filtre uniforme plutôt qu'un reskin précis — un effet \"filtre\" plus qu'un vrai thème sur-mesure.",
       'customization.favicon': 'Favicon dynamique (niveau)',
       'customization.faviconHint': "Affiche ton niveau actuel directement dans l'icône de l'onglet. Purement cosmétique.",
+      'customization.showXpButton': 'Afficher le bouton XP',
+      'customization.showXpButtonHint':
+        "Le bouton « XP » placé sous ton niveau. Si tu le masques, le calculateur reste accessible depuis le menu FoxTool.",
       'customization.hideBuildingOverlay': 'Masquer le bandeau sur les bâtiments (carte)',
       'customization.hideBuildingOverlayHint':
         "Cache le temps de production restant, la note et le taux d'occupation affichés sur chaque bâtiment de la carte.",
@@ -548,15 +717,22 @@
       'xp.historyTitle': 'History (12h)',
       'xp.historyEmpty': 'Not enough data yet — check back in a few minutes.',
       'customization.title': 'Customization',
-      'customization.export': 'Export my settings',
-      'customization.import': 'Import my settings',
+      'customization.export': 'Export my backup',
+      'customization.import': 'Import a backup',
+      'customization.exportNotes': 'Include my notes',
       'customization.backupHint':
-        'Backs up all your customization settings to a file on your computer. Useful if a game update (or a browser cleanup) clears local storage — you can re-import them in one click instead of reconfiguring everything by hand.',
+        'A single file with your settings, background image, building levels and notes. Untick "Include my notes" if you want to share your colors with another player.',
+      'duplicate.title': 'FoxTool is installed twice',
+      'duplicate.text':
+        'Another copy (probably the old "Karmine Tool") is already running. Open Tampermonkey → Dashboard, delete the old one, then reload the page.',
       'customization.colorFilter': 'Color filter on the game',
       'customization.colorFilterHint':
         "Global hue applied to the game (not to this tool). Since the game has no centralized color palette, this is a uniform filter rather than a precise reskin — more of a \"filter\" effect than a true custom theme.",
       'customization.favicon': 'Dynamic favicon (level)',
       'customization.faviconHint': 'Displays your current level directly in the tab icon. Purely cosmetic.',
+      'customization.showXpButton': 'Show the XP button',
+      'customization.showXpButtonHint':
+        'The "XP" button under your level. If you hide it, the calculator remains available from the FoxTool menu.',
       'customization.hideBuildingOverlay': 'Hide building overlay (map)',
       'customization.hideBuildingOverlayHint':
         'Hides the remaining production time, rating, and occupancy rate shown on each building on the map.',
@@ -770,29 +946,23 @@
   const CUSTOM_BG_KEY = 'kc_custom_background_v1';
   const CUSTOM_BG_MAX_FILE_SIZE = 3 * 1024 * 1024; // 3 Mo
 
+  const CUSTOM_BG_REGEX = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i;
+
+  function isValidBackground(dataUrl) {
+    return typeof dataUrl === 'string' && CUSTOM_BG_REGEX.test(dataUrl);
+  }
+
   function loadCustomBackground() {
-    try {
-      return localStorage.getItem(CUSTOM_BG_KEY);
-    } catch (err) {
-      return null;
-    }
+    const dataUrl = readDurable(CUSTOM_BG_KEY);
+    return isValidBackground(dataUrl) ? dataUrl : null;
   }
 
   function saveCustomBackground(dataUrl) {
-    try {
-      localStorage.setItem(CUSTOM_BG_KEY, dataUrl);
-      return true;
-    } catch (err) {
-      return false; // quota dépassé : on prévient l'utilisateur plutôt que d'échouer en silence
-    }
+    return writeDurable(CUSTOM_BG_KEY, dataUrl, { mirror: false });
   }
 
   function removeCustomBackground() {
-    try {
-      localStorage.removeItem(CUSTOM_BG_KEY);
-    } catch (err) {
-      // rien à faire de plus
-    }
+    removeDurable(CUSTOM_BG_KEY);
   }
 
   function applyCustomBackground() {
@@ -824,8 +994,11 @@
     }
     const reader = new FileReader();
     reader.onload = () => {
-      const ok = saveCustomBackground(reader.result);
-      if (!ok) {
+      if (!isValidBackground(reader.result)) {
+        alert(t('alert.imageReadFailed'));
+        return;
+      }
+      if (!saveCustomBackground(reader.result)) {
         alert(t('alert.imageSaveFailed'));
         return;
       }
@@ -2632,21 +2805,6 @@
       .replace(/'/g, '&#39;');
   }
 
-  // Un curseur (teinte, opacité) déclenche des dizaines d'événements
-  // "input" par seconde pendant qu'on le fait glisser. saveSettings()
-  // relit/réécrit tout le blob localStorage à chaque appel — pas la peine
-  // de le faire à cette fréquence. L'aperçu visuel (applyChatColors,
-  // applyColorFilter) reste instantané à chaque événement ; seule la
-  // sauvegarde est différée jusqu'à l'arrêt du glissement.
-  function debounce(fn, delayMs) {
-    let timeoutId = null;
-    return (...args) => {
-      clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => fn(...args), delayMs);
-    };
-  }
-  const debouncedSaveSettings = debounce(saveSettings, 300);
-
   function injectStyle() {
     const styleEl = document.createElement('style');
     styleEl.id = 'kc-toolkit-style';
@@ -2656,7 +2814,7 @@
 
   // --- Toast de bienvenue (affiché au premier chargement, puis rejouable via le menu) ---
 
-  function showWelcomeToast() {
+  function showToast(titleKey, textKey) {
     const existing = document.getElementById('kc-toast');
     if (existing) existing.remove();
 
@@ -2666,8 +2824,8 @@
     toast.innerHTML = `
       <span id="kc-toast-status">FoxTool</span>
       <div id="kc-toast-body">
-        <p id="kc-toast-title">${t('toast.title')}</p>
-        <p id="kc-toast-text">${t('toast.text')}</p>
+        <p id="kc-toast-title">${t(titleKey)}</p>
+        <p id="kc-toast-text">${t(textKey)}</p>
       </div>
       <div id="kc-toast-footer">
         <button id="kc-toast-close" type="button">${t('common.close')}</button>
@@ -2755,6 +2913,34 @@
       fr: ['Menu réorganisé : Modérateurs, Outils externes, Événements, Bâtiments, Statistiques, Saisons, Prix du marché, Bloc-notes, Calculatrice, Personnalisation, Options, Nouveautés.'],
       en: ['Menu reordered: Moderators, External tools, Events, Buildings, Realm stats, Seasons, Market prices, Notepad, Calculator, Customization, Options, What\'s new.'],
     },
+    '1.34.0': {
+      fr: ['Nouveau : option pour afficher ou masquer le bouton XP (menu → Personnalisation). Masqué, le calculateur XP reste accessible depuis le menu.'],
+      en: ['New: option to show or hide the XP button (menu → Customization). When hidden, the XP calculator stays available from the menu.'],
+    },
+    '1.34.1': {
+      fr: ['Correctif : le masquage du bouton XP est rendu plus robuste (règle CSS prioritaire).'],
+      en: ['Fix: hiding the XP button is now more robust (high-priority CSS rule).'],
+    },
+    '1.35.0': {
+      fr: [
+        'Bourse et contrats : les badges VWAP s\'affichent même si SimcoTools est lent, et se recalculent quand une offre change.',
+        'Couleurs : aperçu immédiat, et plus aucun réglage perdu quand on en change deux coup sur coup.',
+        'Notifications : une production terminée est signalée même si tu as quitté la carte.',
+        'Réglages, fond d\'écran et niveaux des bâtiments survivent maintenant à un nettoyage des cookies.',
+        'Sauvegarde unique (Personnalisation) : réglages, fond d\'écran, niveaux et notes dans un seul fichier.',
+        'Sécurité : les fichiers importés sont entièrement vérifiés.',
+        'L\'outil réessaie tout seul si le jeu ne répond pas au chargement, et prévient s\'il est installé deux fois.',
+      ],
+      en: [
+        'Exchange and contracts: VWAP badges now show even when SimcoTools is slow, and update when an offer changes.',
+        'Colors: instant preview, and no more lost setting when changing two in a row.',
+        'Notifications: a finished production is reported even if you left the map.',
+        'Settings, background image and building levels now survive a cookie cleanup.',
+        'Single backup (Customization): settings, background, levels and notes in one file.',
+        'Security: imported files are fully checked.',
+        'The tool retries by itself if the game does not answer on load, and warns you if it is installed twice.',
+      ],
+    },
   };
 
   // Panneau « Nouveautés » : historique complet des changements, consultable
@@ -2826,20 +3012,12 @@
   const XP_POLL_INTERVAL_MS = 5 * 60 * 1000; // un relevé toutes les 5 min
 
   function loadXpSamples() {
-    try {
-      const raw = localStorage.getItem(XP_SAMPLE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch (err) {
-      return [];
-    }
+    const samples = parseJson(readLocal(XP_SAMPLE_KEY), []);
+    return Array.isArray(samples) ? samples : [];
   }
 
   function saveXpSamples(samples) {
-    try {
-      localStorage.setItem(XP_SAMPLE_KEY, JSON.stringify(samples));
-    } catch (err) {
-      // stockage indisponible (mode privé, quota...) : on continue sans historique
-    }
+    writeLocal(XP_SAMPLE_KEY, JSON.stringify(samples));
   }
 
   function recordXpSample(levelInfo) {
@@ -2960,7 +3138,19 @@
   // Événements/Prix du marché) pour retrouver l'ID nécessaire au VWAP.
 
   const CONTRACT_ROW_SELECTOR = 'div[aria-label^="Contrat entrant"]';
-  const CONTRACT_ARIA_REGEX = /Contrat entrant,\s*[\d\s]+\s+(.+?)\s+qualité\s*(\d+),\s*à\s*([\d.,]+)\$\s*par unité/i;
+  const CONTRACT_ARIA_REGEX = /Contrat entrant,\s*[\d\s]+\s+(.+?)\s+qualité\s*(\d+),\s*à\s*([\d\s.,]+)\$\s*par unité/i;
+
+  // "2,3" → 2.3 ; "1 340,5" → 1340.5 ; "1,340.5" → 1340.5
+  function parseGameNumber(text) {
+    const compact = text.replace(/\s/g, '');
+    const lastComma = compact.lastIndexOf(',');
+    const lastDot = compact.lastIndexOf('.');
+    if (lastComma >= 0 && lastDot >= 0) {
+      const thousands = lastComma > lastDot ? /\./g : /,/g;
+      return parseFloat(compact.replace(thousands, '').replace(',', '.'));
+    }
+    return parseFloat(compact.replace(',', '.'));
+  }
 
   const contractVwapCache = {}; // clé "realmId:resourceId" → { map: qualité→vwap, fetchedAt }
   const CONTRACT_VWAP_MAX_AGE_MS = 10 * 60 * 1000; // au-delà de 10 min, on redemande un VWAP frais
@@ -2989,7 +3179,7 @@
     return {
       resourceName: match[1].trim(),
       quality: parseInt(match[2], 10),
-      unitPrice: parseFloat(match[3].replace(',', '.')),
+      unitPrice: parseGameNumber(match[3]),
     };
   }
 
@@ -3048,8 +3238,11 @@
         group.forEach(({ row, parsed }) => {
           // Déjà rendue avec ces mêmes données : on ne recrée pas le badge
           // à chaque tick de 2s, seulement quand le VWAP a vraiment changé.
-          if (row.dataset.kcVwapFetchedAt === String(fetchedAt)) return;
-          row.dataset.kcVwapFetchedAt = String(fetchedAt);
+          // Le libellé fait partie de la clé : le jeu réutilise parfois une
+          // même ligne pour un autre contrat.
+          const renderKey = `${fetchedAt}|${row.getAttribute('aria-label')}`;
+          if (row.dataset.kcVwapKey === renderKey) return;
+          row.dataset.kcVwapKey = renderKey;
           const existingBadge = row.querySelector('.kc-vwap-badge');
           if (existingBadge) existingBadge.remove();
 
@@ -3090,15 +3283,19 @@
       const isFresh = cached && Date.now() - cached.fetchedAt < CONTRACT_VWAP_MAX_AGE_MS;
       if (isFresh) {
         applyToGroup(cached.map, cached.fetchedAt);
-      } else if (!contractVwapFetchesInFlight.has(cacheKey)) {
+      } else if (!contractVwapFetchesInFlight.has(cacheKey) && canRetry(`vwap:${cacheKey}`)) {
         contractVwapFetchesInFlight.add(cacheKey);
         fetchVwapMap(realmId, resourceId)
           .then((vwapMap) => {
             const fetchedAt = Date.now();
+            noteSuccess(`vwap:${cacheKey}`);
             contractVwapCache[cacheKey] = { map: vwapMap, fetchedAt };
             applyToGroup(vwapMap, fetchedAt);
           })
-          .catch((err) => console.error('[FoxTool] Échec du VWAP pour un contrat entrant :', err))
+          .catch((err) => {
+            noteFailure(`vwap:${cacheKey}`);
+            console.error('[FoxTool] Échec du VWAP pour un contrat entrant :', err);
+          })
           .finally(() => contractVwapFetchesInFlight.delete(cacheKey));
       }
     });
@@ -3107,7 +3304,16 @@
   function checkIncomingContractsPage() {
     if (!location.pathname.includes('/warehouse/incoming-contracts/')) return;
     if (currentRealmId == null) return; // pas encore prêt : on retentera au prochain cycle
-    ensureResourceKindByName(currentRealmId).then((byName) => applyContractVwapBadges(byName));
+    if (!canRetry('resource-names')) return;
+    ensureResourceKindByName(currentRealmId)
+      .then((byName) => {
+        noteSuccess('resource-names');
+        applyContractVwapBadges(byName);
+      })
+      .catch((err) => {
+        noteFailure('resource-names');
+        console.error('[FoxTool] Échec du chargement des noms de ressources :', err);
+      });
   }
 
   // --- Prix du marché (API native market-ticker + noms via SimcoTools) ---
@@ -3255,155 +3461,127 @@
   const RECREATIONAL_XP_PER_HOUR_PER_LEVEL = 40;
   const RECREATIONAL_LEVELS_KEY = 'kc_recreational_levels_v1';
 
+  const RECREATIONAL_LEVEL_MAX = 1000;
+
+  function sanitizeRecreationalLevels(raw) {
+    const clean = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+    Object.keys(raw).forEach((id) => {
+      const level = parseInt(raw[id], 10);
+      if (level >= 1 && level <= RECREATIONAL_LEVEL_MAX) clean[id] = level;
+    });
+    return clean;
+  }
+
+  // Clé = URL du bâtiment (id stable), pas sa position dans la liste.
   function loadRecreationalLevels() {
-    // Clé = URL du bâtiment (id stable), pas sa position dans la liste.
-    try {
-      const raw = localStorage.getItem(RECREATIONAL_LEVELS_KEY);
-      return raw ? JSON.parse(raw) : {};
-    } catch (err) {
-      return {};
-    }
+    return sanitizeRecreationalLevels(parseJson(readDurable(RECREATIONAL_LEVELS_KEY), {}));
   }
 
   function saveRecreationalLevel(id, level) {
-    const levels = loadRecreationalLevels();
-    levels[id] = level;
-    try {
-      localStorage.setItem(RECREATIONAL_LEVELS_KEY, JSON.stringify(levels));
-    } catch (err) {
-      // stockage indisponible : le niveau ne sera pas mémorisé, sans gravité
-    }
+    writeDurable(RECREATIONAL_LEVELS_KEY, JSON.stringify({ ...loadRecreationalLevels(), [id]: level }));
   }
 
   // --- Lecture partagée des bâtiments de la carte (dashboard + notifs) ---
   //
-  // Même format d'aria-label que celui utilisé par computeInstantXpRate()
-  // ("Nom: Statut, Xh, Ymin" ou "Nom: Statut, Xj, Yh" pour les récréatifs),
-  // mais extrait ici dans une fonction à part pour ne pas risquer de casser
-  // le calculateur XP existant — les deux lisent le même DOM en parallèle,
-  // chacun de son côté.
+  // Chaque bâtiment porte un aria-label "Nom: Statut, Xh, Ymin", quel que soit
+  // le type de commerce : "R1: Ouvert, 2h, 53min", "R7: Amélioration, 7h,
+  // 16min", "Temple: Entretien, 118h, 54min". On ne se base que là-dessus.
+  // Jours, heures et minutes sont tous facultatifs ("45min", "3h", "2j, 4h").
+  function parseRemainingMs(text) {
+    const read = (regex) => {
+      const match = text.match(regex);
+      return match ? parseInt(match[1], 10) : null;
+    };
+    const days = read(/(\d+)\s*(?:j|d)(?![a-zà-ÿ])/i);
+    const hours = read(/(\d+)\s*h(?![a-zà-ÿ])/i);
+    const minutes = read(/(\d+)\s*min/i);
+    if (days == null && hours == null && minutes == null) return null;
+    return ((days || 0) * 1440 + (hours || 0) * 60 + (minutes || 0)) * 60_000;
+  }
+
   function parseBuildingAriaLabel(label) {
     if (!label) return null;
-    const nameMatch = label.match(/^([^:]+):/);
-    const name = nameMatch ? nameMatch[1].trim() : '';
+    // Statut et minuterie sont lus après le ":" seulement, pour qu'un bâtiment
+    // baptisé "Café ouvert 24h" ne fausse pas la lecture.
+    const separator = label.indexOf(':');
+    const name = separator > 0 ? label.slice(0, separator).trim() : '';
+    const details = separator > 0 ? label.slice(separator + 1) : label;
     let status = null;
-    if (/entretien/i.test(label)) status = 'recreational';
-    else if (/am[ée]lioration/i.test(label)) status = 'construction';
-    else if (/ouvert/i.test(label)) status = 'active';
-    if (!status) return { name, status: null, remainingMs: null };
-
-    // Même format "Xh, Ymin" pour tous les statuts, y compris récréatif
-    // (ex. "Temple: Entretien, 118h, 54min" — 118h = les ~7 jours du cycle
-    // d'entretien, affichés en heures comme les autres, pas en jours).
-    let remainingMs = null;
-    const hoursMatch = label.match(/(\d+)\s*h,?\s*(\d+)\s*min/i);
-    if (hoursMatch) {
-      remainingMs = (parseInt(hoursMatch[1], 10) * 60 + parseInt(hoursMatch[2], 10)) * 60_000;
-    }
-    return { name, status, remainingMs };
+    if (/entretien/i.test(details)) status = 'recreational';
+    else if (/am[ée]lioration/i.test(details)) status = 'construction';
+    else if (/ouvert/i.test(details)) status = 'active';
+    return { name, status, remainingMs: status ? parseRemainingMs(details) : null };
   }
 
   // Vue d'ensemble de tous les bâtiments visibles sur la carte — utilisée
   // par le panneau "Bâtiments" et par les notifications de fin de
   // construction/production. Retourne null si on n'est pas sur la carte.
-  function computeBuildingOverview() {
-    const containers = Array.from(document.querySelectorAll('[class*="test-building"]'));
-    if (containers.length === 0) return null;
+  const BUILDING_SELECTOR = '[class*="test-building"]';
 
-    return containers
-      .map((container) => {
-        const labeledEl = container.querySelector('[aria-label]');
-        const parsed = parseBuildingAriaLabel(labeledEl ? labeledEl.getAttribute('aria-label') : null);
-        if (!parsed || !parsed.status) return null;
-        const id = container.getAttribute('href') || null;
-        return {
-          id,
-          name: parsed.name || '—',
-          status: parsed.status,
-          remainingMs: parsed.remainingMs,
-        };
-      })
-      .filter(Boolean);
+  function computeBuildingOverview() {
+    const containers = Array.from(document.querySelectorAll(BUILDING_SELECTOR));
+    if (containers.length === 0) return null;
+    const buildings = [];
+    containers.forEach((container) => {
+      const labeledEl = container.querySelector('[aria-label]');
+      const parsed = parseBuildingAriaLabel(labeledEl ? labeledEl.getAttribute('aria-label') : null);
+      // Libellé absent ou non reconnu : bâtiment ignoré plutôt que deviné.
+      if (!parsed || !parsed.status) return;
+      buildings.push({
+        id: container.getAttribute('href') || null,
+        name: parsed.name || '—',
+        status: parsed.status,
+        remainingMs: parsed.remainingMs,
+      });
+    });
+    return buildings;
   }
 
   function computeInstantXpRate() {
-    // Chaque bâtiment porte un aria-label explicite et fiable, peu importe
-    // le type de commerce (restaurant, magasin électronique, etc.) :
-    // "R1: Ouvert, 2h, 53min" (actif), "R7: Amélioration, 7h, 16min"
-    // (construction), "Temple: Entretien, 118h, 54min" (récréatif). On se
-    // base uniquement là-dessus — bien plus fiable qu'un repérage visuel
-    // (note qualité, format de durée) qui varie selon le type de commerce.
-    const containers = Array.from(document.querySelectorAll('[class*="test-building"]'));
-
-    let activeCount = 0;
-    let constructionCount = 0;
-    let recreationalCount = 0;
-    const recreationalBuildings = []; // { id, name } — id = URL du bâtiment (/fr/b/{id}/), stable, pas la position dans la liste
-
-    containers.forEach((container) => {
-      const labeledEl = container.querySelector('[aria-label]');
-      const actionLabel = labeledEl ? labeledEl.getAttribute('aria-label') || '' : '';
-      if (/entretien/i.test(actionLabel)) {
-        recreationalCount += 1;
-        // Le nom du bâtiment est donné avant le ":" ("Temple: Entretien, ...").
-        const nameMatch = actionLabel.match(/^([^:]+):/);
-        const name = nameMatch ? nameMatch[1].trim() : t('xp.recreationalFallback', { index: recreationalCount });
-        // L'URL du bâtiment (ex. "/fr/b/46896446/") sert d'identifiant stable
-        // pour mémoriser son niveau — contrairement à sa position dans la
-        // liste, qui peut changer si un bâtiment est ajouté/réordonné.
-        const id = container.getAttribute('href') || `sans-id-${recreationalCount}`;
-        recreationalBuildings.push({ id, name });
-      } else if (/am[ée]lioration/i.test(actionLabel)) {
-        constructionCount += 1;
-      } else if (/ouvert/i.test(actionLabel)) {
-        activeCount += 1;
-      }
-      // Sinon (aria-label absent ou non reconnu) : bâtiment ignoré plutôt
-      // que deviné — mieux vaut un léger sous-comptage qu'une erreur.
-    });
-
-    if (containers.length === 0) return null; // pas sur la carte, ou rien détecté
-
-    const storedLevels = loadRecreationalLevels();
-    let recreationalXpPerHour = 0;
-    recreationalBuildings.forEach((b) => {
-      const level = storedLevels[b.id] || 1; // niveau 1 par défaut tant que non renseigné
-      recreationalXpPerHour += level * RECREATIONAL_XP_PER_HOUR_PER_LEVEL;
-    });
-
-    const xpPerHour =
-      activeCount * ACTIVE_BUILDING_XP_PER_HOUR + constructionCount * CONSTRUCTION_XP_PER_HOUR + recreationalXpPerHour;
-    return { activeCount, constructionCount, recreationalCount, recreationalBuildings, xpPerHour };
+    const buildings = computeBuildingOverview();
+    if (!buildings) return null; // pas sur la carte, ou rien détecté
+    const activeCount = buildings.filter((b) => b.status === 'active').length;
+    const constructionCount = buildings.filter((b) => b.status === 'construction').length;
+    const recreationalBuildings = buildings
+      .filter((b) => b.status === 'recreational')
+      .map((b, i) => ({
+        id: b.id || `sans-id-${i + 1}`,
+        name: b.name === '—' ? t('xp.recreationalFallback', { index: i + 1 }) : b.name,
+      }));
+    const levels = loadRecreationalLevels();
+    // niveau 1 par défaut tant que non renseigné
+    const recreationalLevelSum = recreationalBuildings.reduce((sum, b) => sum + (levels[b.id] || 1), 0);
+    return {
+      activeCount,
+      constructionCount,
+      recreationalCount: recreationalBuildings.length,
+      recreationalBuildings,
+      xpPerHour:
+        activeCount * ACTIVE_BUILDING_XP_PER_HOUR +
+        constructionCount * CONSTRUCTION_XP_PER_HOUR +
+        recreationalLevelSum * RECREATIONAL_XP_PER_HOUR_PER_LEVEL,
+    };
   }
 
   // --- Notifications navigateur : construction/production terminée ---
   //
-  // Principe : à chaque lecture de la carte, on estime l'horodatage de fin
-  // de chaque bâtiment (maintenant + temps restant lu sur son aria-label).
-  // Si ce bâtiment change de statut ou que son horodatage de fin recule
-  // franchement (nouveau cycle), on réarme la notification pour lui. Dès
-  // que le temps restant estimé tombe sous une minute, on notifie une
-  // seule fois. Ne dépend d'aucun minuteur "réel" côté serveur — juste de
-  // ce qui est déjà affiché sur la carte, donc aucun risque anti-triche.
+  // Principe : à chaque lecture de la carte, on mémorise l'heure de fin
+  // estimée de chaque bâtiment. Dès que cette heure est atteinte, on notifie
+  // une seule fois — même si la carte n'est plus affichée, ou si le navigateur
+  // a ralenti l'onglet et qu'on a manqué la dernière minute. Aucun appel au
+  // serveur : on ne lit que ce qui est déjà affiché.
   const BUILDING_NOTIFY_KEY = 'kc_building_notify_v1';
   const BUILDING_NOTIFY_THRESHOLD_MS = 60_000;
-  const BUILDING_NOTIFY_MAX_AGE_MS = 24 * 60 * 60 * 1000; // purge des entrées trop anciennes (bâtiment démoli, etc.)
+  const BUILDING_NEW_CYCLE_MS = 2 * 60 * 1000; // une fin repoussée d'autant = nouveau cycle
+  const BUILDING_NOTIFY_LATE_MS = 60 * 60 * 1000; // fini depuis plus longtemps (page fermée) : on n'alerte plus
 
   function loadBuildingNotifyState() {
-    try {
-      const raw = localStorage.getItem(BUILDING_NOTIFY_KEY);
-      return raw ? JSON.parse(raw) : {};
-    } catch (err) {
-      return {};
-    }
+    return parseJson(readLocal(BUILDING_NOTIFY_KEY), {});
   }
 
   function saveBuildingNotifyState(state) {
-    try {
-      localStorage.setItem(BUILDING_NOTIFY_KEY, JSON.stringify(state));
-    } catch (err) {
-      // stockage indisponible : les notifications pourront se répéter, sans gravité
-    }
+    writeLocal(BUILDING_NOTIFY_KEY, JSON.stringify(state));
   }
 
   function notifyBuildingFinished(building) {
@@ -3420,29 +3598,44 @@
     }
   }
 
+  // buildings vaut null quand la carte n'est pas affichée.
   function checkBuildingNotifications(buildings) {
     const now = Date.now();
     const state = loadBuildingNotifyState();
-    buildings.forEach((b) => {
-      // Seuls actif/construction correspondent à un "temps restant" pertinent
-      // pour une notification ; les récréatifs (cycle de 7 jours) sont exclus.
-      if (!b.id || b.remainingMs == null || (b.status !== 'active' && b.status !== 'construction')) return;
-      const newFinishAt = now + b.remainingMs;
-      const existing = state[b.id];
-      if (!existing || existing.status !== b.status || newFinishAt > existing.finishAt + 2 * 60 * 1000) {
-        state[b.id] = { finishAt: newFinishAt, notified: false, status: b.status, at: now };
-      } else {
-        state[b.id].finishAt = newFinishAt;
-        state[b.id].at = now;
+
+    // 1. Cycles arrivés à terme depuis le dernier passage
+    Object.keys(state).forEach((id) => {
+      const entry = state[id];
+      if (!entry.notified && entry.finishAt - now <= BUILDING_NOTIFY_THRESHOLD_MS) {
+        if (entry.name && now - entry.finishAt <= BUILDING_NOTIFY_LATE_MS) {
+          notifyBuildingFinished({ id, name: entry.name, status: entry.status });
+        }
+        entry.notified = true;
       }
+      if (now - entry.finishAt > BUILDING_NOTIFY_LATE_MS) delete state[id];
+    });
+
+    // 2. Bâtiment arrêté bien avant l'heure prévue (production annulée,
+    //    bâtiment démoli) : plus rien à annoncer
+    if (buildings) {
+      const seen = new Set(buildings.map((b) => b.id));
+      Object.keys(state).forEach((id) => {
+        if (!seen.has(id) && state[id].finishAt - now > BUILDING_NEW_CYCLE_MS) delete state[id];
+      });
+    }
+
+    // 3. Mise à jour avec ce que montre la carte
+    (buildings || []).forEach((b) => {
+      if (!b.id || b.status === 'recreational') return; // cycle de 7 jours : pas d'alerte
+      if (b.remainingMs == null) return;
+      const entry = state[b.id];
+      const finishAt = now + b.remainingMs;
+      const isNewCycle = !entry || entry.status !== b.status || finishAt > entry.finishAt + BUILDING_NEW_CYCLE_MS;
+      state[b.id] = { finishAt, status: b.status, name: b.name, notified: isNewCycle ? false : entry.notified };
       if (!state[b.id].notified && b.remainingMs <= BUILDING_NOTIFY_THRESHOLD_MS) {
         notifyBuildingFinished(b);
         state[b.id].notified = true;
       }
-    });
-    // Purge des entrées trop anciennes (bâtiment vendu/démoli, plus revu depuis longtemps)
-    Object.keys(state).forEach((id) => {
-      if (now - (state[id].at || 0) > BUILDING_NOTIFY_MAX_AGE_MS) delete state[id];
     });
     saveBuildingNotifyState(state);
   }
@@ -3451,66 +3644,79 @@
   const LAST_INSTANT_ESTIMATE_MAX_AGE_MS = 3 * 60 * 60 * 1000; // au-delà de 3h, trop périmé pour être affiché
 
   function saveLastInstantEstimate(instant) {
-    try {
-      localStorage.setItem(LAST_INSTANT_ESTIMATE_KEY, JSON.stringify({ ...instant, at: Date.now() }));
-    } catch (err) {
-      // stockage indisponible : pas de cache, sans gravité
-    }
+    writeLocal(LAST_INSTANT_ESTIMATE_KEY, JSON.stringify({ ...instant, at: Date.now() }));
   }
 
   function loadLastInstantEstimate() {
-    try {
-      const raw = localStorage.getItem(LAST_INSTANT_ESTIMATE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (Date.now() - parsed.at > LAST_INSTANT_ESTIMATE_MAX_AGE_MS) return null;
-      return parsed;
-    } catch (err) {
-      return null;
-    }
+    const parsed = parseJson(readLocal(LAST_INSTANT_ESTIMATE_KEY), null);
+    if (!parsed || !(Date.now() - parsed.at <= LAST_INSTANT_ESTIMATE_MAX_AGE_MS)) return null;
+    return parsed;
   }
 
   let xpRefreshInFlight = false;
 
+  let lastLevelInfo = null;
+  let lastAuthDataAt = 0;
+  let authRetryDelay = 0;
+  const AUTH_DATA_MIN_INTERVAL_MS = 60 * 1000; // rouvrir le panneau en boucle ne re-sollicite pas le jeu
+  const AUTH_RETRY_MIN_MS = 5 * 1000;
+
+  // Meilleure estimation disponible : carte affichée, sinon dernière carte
+  // vue, sinon vitesse mesurée entre deux relevés d'XP.
+  function renderXpFromLastData() {
+    if (!lastLevelInfo) return;
+    const samples = loadXpSamples();
+    renderXpSparkline(samples);
+    const instant = computeInstantXpRate();
+    if (instant) {
+      saveLastInstantEstimate(instant);
+      renderXpPanel(lastLevelInfo, { ...instant, source: 'instant' });
+      return;
+    }
+    const cached = loadLastInstantEstimate();
+    if (cached) {
+      renderXpPanel(lastLevelInfo, { ...cached, source: 'cached' });
+      return;
+    }
+    const measuredRate = computeXpRatePerHour(samples);
+    renderXpPanel(lastLevelInfo, measuredRate ? { xpPerHour: measuredRate, source: 'measured' } : null);
+  }
+
+  // Le royaume vient d'être connu (ou a changé) : les panneaux ouverts qui
+  // attendaient cette information se chargent tout seuls.
+  function onRealmKnown() {
+    const isOpen = (id) => document.getElementById(id)?.classList.contains('kc-open');
+    if (isOpen('kc-events-panel')) refreshMarketEvents();
+    if (isOpen('kc-prices-panel')) refreshMarketPrices();
+    if (isOpen('kc-realmstats-panel')) refreshRealmStats();
+  }
+
   function refreshXpData() {
     if (xpRefreshInFlight) return Promise.resolve(); // un rafraîchissement est déjà en cours, on ignore ce nouveau clic
+    if (lastLevelInfo && Date.now() - lastAuthDataAt < AUTH_DATA_MIN_INTERVAL_MS) {
+      renderXpFromLastData();
+      return Promise.resolve();
+    }
     xpRefreshInFlight = true;
     return fetchAuthData()
       .then((data) => {
-        currentRealmId = data.authCompany.realmId; // réutilisé par le module VWAP, jamais redemandé
-        const samples = recordXpSample(data.levelInfo);
-        renderXpSparkline(samples);
-        const instant = computeInstantXpRate();
-        if (instant) {
-          saveLastInstantEstimate(instant);
-          renderXpPanel(data.levelInfo, {
-            xpPerHour: instant.xpPerHour,
-            source: 'instant',
-            activeCount: instant.activeCount,
-            constructionCount: instant.constructionCount,
-            recreationalCount: instant.recreationalCount,
-            recreationalBuildings: instant.recreationalBuildings,
-          });
-          return;
-        }
-        const cached = loadLastInstantEstimate();
-        if (cached) {
-          renderXpPanel(data.levelInfo, {
-            xpPerHour: cached.xpPerHour,
-            source: 'cached',
-            activeCount: cached.activeCount,
-            constructionCount: cached.constructionCount,
-            recreationalCount: cached.recreationalCount,
-            recreationalBuildings: cached.recreationalBuildings,
-            at: cached.at,
-          });
-          return;
-        }
-        const measuredRate = computeXpRatePerHour(samples);
-        renderXpPanel(data.levelInfo, measuredRate ? { xpPerHour: measuredRate, source: 'measured' } : null);
+        const realmId = data.authCompany.realmId;
+        const realmChanged = realmId !== currentRealmId;
+        currentRealmId = realmId; // réutilisé par les autres modules, jamais redemandé
+        lastLevelInfo = data.levelInfo;
+        lastAuthDataAt = Date.now();
+        authRetryDelay = 0;
+        recordXpSample(data.levelInfo);
+        renderXpFromLastData();
+        if (realmChanged) onRealmKnown();
       })
       .catch((err) => {
         console.error('[FoxTool] Échec du rafraîchissement XP :', err);
+        if (currentRealmId != null) return; // le prochain relevé périodique suffira
+        // Premier appel raté : tout l'outil en dépend, on réessaie sans
+        // attendre 5 min (5 s, 10 s, 20 s… plafonné à l'intervalle normal).
+        authRetryDelay = Math.min(XP_POLL_INTERVAL_MS, Math.max(AUTH_RETRY_MIN_MS, authRetryDelay * 2));
+        setTimeout(refreshXpData, authRetryDelay);
       })
       .finally(() => {
         xpRefreshInFlight = false;
@@ -3783,7 +3989,8 @@
   // Au chargement on garde la version la plus récente des deux (updatedAt).
   function parseNotesState(raw) {
     try {
-      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      let parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && parsed.foxtoolBackup && parsed.notes) parsed = parsed.notes; // fichier de sauvegarde complète
       if (!parsed || !Array.isArray(parsed.tabs)) return null;
       const tabs = parsed.tabs
         .filter((tab) => tab && typeof tab.id === 'string')
@@ -3821,17 +4028,7 @@
 
   function saveNotesState() {
     notesState.updatedAt = Date.now();
-    const raw = JSON.stringify(notesState);
-    try {
-      if (typeof GM_setValue === 'function') GM_setValue(NOTES_KEY, raw);
-    } catch (err) {
-      // stockage Tampermonkey indisponible : la copie localStorage prend le relais
-    }
-    try {
-      localStorage.setItem(NOTES_KEY, raw);
-    } catch (err) {
-      // quota plein ou stockage bloqué : les notes restent au moins dans l'autre stockage
-    }
+    writeDurable(NOTES_KEY, JSON.stringify(notesState));
   }
 
   // Un autre onglet du jeu a modifié les notes : on adopte sa version pour ne
@@ -3940,16 +4137,16 @@
   // (nettoyage du navigateur, réinstallation de Tampermonkey, changement de PC…).
   function exportNotesToFile() {
     flushNotesSave();
-    const data = { foxtoolNotes: 1, exportedAt: new Date().toISOString(), tabs: notesState.tabs, active: notesState.active };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `foxtool-notes-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadJson({ foxtoolNotes: 1, exportedAt: new Date().toISOString(), tabs: notesState.tabs, active: notesState.active }, 'foxtool-notes');
+  }
+
+  function replaceNotes(imported) {
+    flushNotesSave();
+    const hasContent = notesState.tabs.some((tab) => tab.text.trim());
+    if (hasContent && !window.confirm(t('notes.importConfirm'))) return;
+    notesState = imported;
+    saveNotesState();
+    renderNotesPanel();
   }
 
   function importNotesFromFile(file) {
@@ -3961,12 +4158,7 @@
         alert(t('alert.importInvalidFile'));
         return;
       }
-      flushNotesSave();
-      const hasContent = notesState.tabs.some((tab) => tab.text.trim());
-      if (hasContent && !window.confirm(t('notes.importConfirm'))) return;
-      notesState = imported;
-      saveNotesState();
-      renderNotesPanel();
+      replaceNotes(imported);
     };
     reader.onerror = () => alert(t('alert.importReadFailed'));
     reader.readAsText(file);
@@ -4006,9 +4198,8 @@
     // Le jeu écoute des raccourcis clavier : on empêche la frappe dans le
     // bloc-notes de remonter jusqu'à lui.
     ['keydown', 'keyup', 'keypress'].forEach((evt) => area.addEventListener(evt, (e) => e.stopPropagation()));
-    // Sauvegarde aussi quand on quitte le champ ou ferme la page
+    // Sauvegarde aussi quand on quitte le champ (et à la fermeture : voir pagehide)
     area.addEventListener('blur', flushNotesSave);
-    window.addEventListener('beforeunload', flushNotesSave);
 
     panel.querySelector('#kc-notes-export').addEventListener('click', exportNotesToFile);
     panel.querySelector('#kc-notes-import').addEventListener('change', (e) => {
@@ -4036,38 +4227,18 @@
   const CALC_MIN_VISIBLE_PX = 48; // partie de la barre de titre toujours atteignable à l'écran
 
   function loadCalcUi() {
-    let parsed = null;
-    try {
-      if (typeof GM_getValue === 'function') parsed = JSON.parse(GM_getValue(CALC_KEY, 'null'));
-    } catch (err) {
-      parsed = null;
-    }
-    if (!parsed) {
-      try {
-        parsed = JSON.parse(localStorage.getItem(CALC_KEY) || 'null');
-      } catch (err) {
-        parsed = null;
-      }
-    }
-    const x = parsed && Number.isFinite(parsed.x) ? parsed.x : CALC_DEFAULT_POS.x;
-    const y = parsed && Number.isFinite(parsed.y) ? parsed.y : CALC_DEFAULT_POS.y;
-    return { open: !!(parsed && parsed.open), x, y };
+    const parsed = parseJson(readDurable(CALC_KEY), {});
+    return {
+      open: !!parsed.open,
+      x: Number.isFinite(parsed.x) ? parsed.x : CALC_DEFAULT_POS.x,
+      y: Number.isFinite(parsed.y) ? parsed.y : CALC_DEFAULT_POS.y,
+    };
   }
 
   let calcUi = loadCalcUi();
 
   function saveCalcUi() {
-    const raw = JSON.stringify(calcUi);
-    try {
-      if (typeof GM_setValue === 'function') GM_setValue(CALC_KEY, raw);
-    } catch (err) {
-      // stockage Tampermonkey indisponible : la copie localStorage suffit
-    }
-    try {
-      localStorage.setItem(CALC_KEY, raw);
-    } catch (err) {
-      // stockage bloqué : la position ne sera simplement pas retenue
-    }
+    writeDurable(CALC_KEY, JSON.stringify(calcUi));
   }
 
   // Moteur de calcul (état conservé même si la fenêtre est reconstruite)
@@ -4234,7 +4405,7 @@
     const w = (el && el.offsetWidth) || 232; // 0 quand la fenêtre est masquée : on prend alors sa largeur CSS
     const maxX = Math.max(0, window.innerWidth - Math.min(w, CALC_MIN_VISIBLE_PX));
     const maxY = Math.max(0, window.innerHeight - 40);
-    return { x: Math.min(Math.max(x - 0, -(w - CALC_MIN_VISIBLE_PX)), maxX), y: Math.min(Math.max(y, 0), maxY) };
+    return { x: Math.min(Math.max(x, -(w - CALC_MIN_VISIBLE_PX)), maxX), y: Math.min(Math.max(y, 0), maxY) };
   }
 
   function applyCalcPosition() {
@@ -4364,7 +4535,7 @@
 
   const VWAP_BADGE_THRESHOLD_PCT = 1;
   const MARKET_ROW_SELECTOR = 'tr[aria-label*="ordre de march"]';
-  const MARKET_ROW_ARIA_REGEX = /prix\s*\$([\d.,]+),\s*quantité\s*(\d+),\s*qualité\s*(\d+)/i;
+  const MARKET_ROW_ARIA_REGEX = /prix\s*\$([\d\s.,]+),\s*quantité\s*([\d\s]+),\s*qualité\s*(\d+)/i;
 
   function getMarketResourceIdFromUrl() {
     const match = location.pathname.match(/\/market\/resource\/(\d+)/);
@@ -4376,8 +4547,7 @@
     const match = label.match(MARKET_ROW_ARIA_REGEX);
     if (!match) return null;
     return {
-      price: parseFloat(match[1].replace(',', '.')),
-      quantity: parseInt(match[2], 10),
+      price: parseGameNumber(match[1]),
       quality: parseInt(match[3], 10),
     };
   }
@@ -4407,20 +4577,28 @@
   // ressource, plutôt que de garder un VWAP figé indéfiniment).
   const vwapState = { resourceId: null, realmId: null, map: null, fetchedAt: 0 };
   const VWAP_MAX_AGE_MS = 10 * 60 * 1000; // au-delà de 10 min, on redemande un VWAP frais
-  let vwapFetchToken = 0; // évite qu'une réponse arrivée en retard (navigation rapide entre ressources) n'écrase des données plus récentes
+  let vwapInFlightKey = null; // "royaume:ressource" en cours de chargement : une seule requête à la fois par ressource
+
+  function clearVwapBadge(row) {
+    delete row.dataset.kcVwapKey;
+    row.querySelector('.kc-vwap-badge')?.remove();
+  }
 
   function applyVwapBadges() {
     if (!vwapState.map) return;
-    const rows = document.querySelectorAll(MARKET_ROW_SELECTOR);
-    rows.forEach((row) => {
-      if (row.dataset.kcVwapBadge) return;
+    document.querySelectorAll(MARKET_ROW_SELECTOR).forEach((row) => {
+      // Le jeu réutilise ses lignes : si le prix ou la qualité affichés ont
+      // changé, l'ancien badge ne vaut plus rien et doit être recalculé.
+      const renderKey = `${vwapState.fetchedAt}|${row.getAttribute('aria-label')}`;
+      if (row.dataset.kcVwapKey === renderKey) return;
+      clearVwapBadge(row);
+      row.dataset.kcVwapKey = renderKey;
+
       const parsed = parseMarketRowAria(row);
       if (!parsed) return;
       const vwap = vwapState.map[parsed.quality];
       if (vwap == null || vwap <= 0) return;
-
       const diffPct = ((parsed.price - vwap) / vwap) * 100;
-      row.dataset.kcVwapBadge = '1';
       if (Math.abs(diffPct) < VWAP_BADGE_THRESHOLD_PCT) return; // écart trop faible, pas de badge
 
       const priceCell = row.querySelector('td.css-2qga7i') || row.querySelector('td:last-child');
@@ -4434,36 +4612,37 @@
   }
 
   function refreshVwapForResource(resourceId) {
-    if (currentRealmId == null) return; // pas encore prêt (le calculateur XP n'a pas fini son premier appel) : on retentera
-    const token = ++vwapFetchToken;
-    fetchVwapMap(currentRealmId, resourceId)
+    const realmId = currentRealmId;
+    const key = `${realmId}:${resourceId}`;
+    if (vwapInFlightKey === key || !canRetry(`vwap:${key}`)) return;
+    vwapInFlightKey = key;
+    fetchVwapMap(realmId, resourceId)
       .then((map) => {
-        if (token !== vwapFetchToken) return; // une navigation plus récente a déjà lancé une autre requête : on ignore cette réponse arrivée en retard
-        vwapState.resourceId = resourceId;
-        vwapState.realmId = currentRealmId;
-        vwapState.map = map;
-        vwapState.fetchedAt = Date.now();
-        // Nouvelles données : on retire les badges déjà posés pour qu'ils
-        // soient recalculés avec le VWAP à jour plutôt que de rester figés.
-        document.querySelectorAll(MARKET_ROW_SELECTOR).forEach((row) => {
-          delete row.dataset.kcVwapBadge;
-          const existingBadge = row.querySelector('.kc-vwap-badge');
-          if (existingBadge) existingBadge.remove();
-        });
-        applyVwapBadges();
+        noteSuccess(`vwap:${key}`);
+        if (vwapInFlightKey !== key) return; // le joueur est déjà passé à une autre ressource
+        Object.assign(vwapState, { resourceId, realmId, map, fetchedAt: Date.now() });
+        if (getMarketResourceIdFromUrl() === resourceId) applyVwapBadges();
       })
-      .catch((err) => console.error('[FoxTool] Échec du chargement du VWAP :', err));
+      .catch((err) => {
+        noteFailure(`vwap:${key}`);
+        console.error('[FoxTool] Échec du chargement du VWAP :', err);
+      })
+      .finally(() => {
+        if (vwapInFlightKey === key) vwapInFlightKey = null;
+      });
   }
 
   function checkMarketPage() {
     const resourceId = getMarketResourceIdFromUrl();
-    if (resourceId == null) return;
-    const isStale = vwapState.fetchedAt > 0 && Date.now() - vwapState.fetchedAt > VWAP_MAX_AGE_MS;
-    if (resourceId !== vwapState.resourceId || currentRealmId !== vwapState.realmId || isStale) {
+    if (resourceId == null || currentRealmId == null) return;
+    if (resourceId !== vwapState.resourceId || currentRealmId !== vwapState.realmId) {
+      // Autre ressource : ses lignes ne doivent pas garder les badges de la précédente
+      document.querySelectorAll(MARKET_ROW_SELECTOR).forEach(clearVwapBadge);
       refreshVwapForResource(resourceId);
-    } else {
-      applyVwapBadges(); // réapplique sur d'éventuelles nouvelles lignes (tick de prix, défilement) sans appel réseau
+      return;
     }
+    if (Date.now() - vwapState.fetchedAt > VWAP_MAX_AGE_MS) refreshVwapForResource(resourceId);
+    applyVwapBadges(); // nouvelles lignes ou prix modifiés : aucun appel réseau
   }
 
   // --- Événements (API native du jeu) ---
@@ -4473,12 +4652,59 @@
   // GM_xmlhttpRequest, prévu pour ça par Tampermonkey, pour une API 100%
   // publique et documentée (aucune signature, aucun cookie nécessaire).
 
-  function gmFetchJson(url) {
+  // Après un échec, on espace les essais (5 s, 10 s, 20 s… 5 min au plus) au
+  // lieu de relancer une requête à chaque vérification de la page.
+  const RETRY_MIN_MS = 5 * 1000;
+  const RETRY_MAX_MS = 5 * 60 * 1000;
+  const retryState = new Map(); // clé → { failures, nextAt }
+
+  function canRetry(key) {
+    const state = retryState.get(key);
+    return !state || Date.now() >= state.nextAt;
+  }
+
+  function noteFailure(key) {
+    const failures = (retryState.get(key)?.failures || 0) + 1;
+    retryState.set(key, { failures, nextAt: Date.now() + Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** (failures - 1)) });
+  }
+
+  function noteSuccess(key) {
+    retryState.delete(key);
+  }
+
+  // SimcoTools accepte 2 requêtes par seconde, avec de courtes rafales. On
+  // reste nettement en dessous : 5 d'affilée au plus, puis une toutes les
+  // 600 ms (cas d'une longue liste de contrats).
+  const SIMCOTOOLS_BURST = 5;
+  const SIMCOTOOLS_SPACING_MS = 600;
+  let simcotoolsNextSlot = 0;
+
+  function waitForSimcotoolsSlot() {
+    const now = Date.now();
+    simcotoolsNextSlot = Math.max(simcotoolsNextSlot, now - SIMCOTOOLS_BURST * SIMCOTOOLS_SPACING_MS) + SIMCOTOOLS_SPACING_MS;
+    const delay = simcotoolsNextSlot - now;
+    return delay > 0 ? new Promise((resolve) => setTimeout(resolve, delay)) : Promise.resolve();
+  }
+
+  const simcotoolsInFlight = new Map(); // même adresse demandée deux fois en même temps : une seule requête
+
+  function gmFetchJson(url, language = 'fr') {
+    const key = `${language} ${url}`;
+    if (!simcotoolsInFlight.has(key)) {
+      const request = waitForSimcotoolsSlot()
+        .then(() => gmRequestJson(url, language))
+        .finally(() => simcotoolsInFlight.delete(key));
+      simcotoolsInFlight.set(key, request);
+    }
+    return simcotoolsInFlight.get(key);
+  }
+
+  function gmRequestJson(url, language) {
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
         method: 'GET',
         url,
-        headers: { 'Accept-Language': 'fr' },
+        headers: { 'Accept-Language': language },
         timeout: FETCH_TIMEOUT_MS,
         onload: (res) => {
           if (res.status < 200 || res.status >= 300) {
@@ -4738,7 +4964,7 @@
     panel.querySelector('#kc-options-language').addEventListener('change', (e) => {
       saveSettings({ language: e.target.value });
       currentLanguage = e.target.value;
-      rebuildAllPanelsForLanguageChange();
+      rebuildAllPanels('kc-options-panel');
     });
 
     panel.querySelector('#kc-options-close').addEventListener('click', () => closeAllPanels());
@@ -4746,65 +4972,71 @@
 
   // --- Personnalisation (filtre couleur, favicon, couleurs du chat, fond d'écran) ---
 
-  // Export/import : une mise à jour du jeu (ou un nettoyage du navigateur)
-  // peut vider le stockage local et donc tous les réglages de
-  // personnalisation d'un coup. On garde ces trois clés volontairement
-  // séparées de la logique normale de sauvegarde — c'est une vraie
-  // sauvegarde manuelle sur le poste de l'utilisateur, pas juste un
-  // rafraîchissement de plus.
-  const EXPORT_STORAGE_KEYS = [SETTINGS_KEY, RECREATIONAL_LEVELS_KEY, CUSTOM_BG_KEY];
+  // Sauvegarde complète dans un seul fichier. Les notes sont facultatives :
+  // un fichier de réglages se partage volontiers entre joueurs, pas des notes.
+  function exportBackup(includeNotes) {
+    flushSettings();
+    flushNotesSave();
+    const data = {
+      foxtoolBackup: 1,
+      version: CURRENT_SCRIPT_VERSION,
+      exportedAt: new Date().toISOString(),
+      settings: loadSettings(),
+      recreationalLevels: loadRecreationalLevels(),
+      background: loadCustomBackground(),
+    };
+    if (includeNotes) data.notes = { tabs: notesState.tabs, active: notesState.active };
+    downloadJson(data, 'foxtool-sauvegarde');
+  }
 
-  function exportCustomizationSettings() {
-    const data = {};
-    EXPORT_STORAGE_KEYS.forEach((key) => {
-      try {
-        const value = localStorage.getItem(key);
-        if (value != null) data[key] = value;
-      } catch (err) {
-        // stockage indisponible pour cette clé : on continue avec les autres
-      }
-    });
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+  function downloadJson(data, filePrefix) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `foxtool-reglages-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `${filePrefix}-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function importCustomizationSettingsFile(file, onDone) {
+  // Accepte la sauvegarde complète et les anciens exports (une entrée par
+  // clé de stockage). Tout est vérifié avant d'être enregistré.
+  function readBackup(data) {
+    if (!data || typeof data !== 'object') return null;
+    const isNewFormat = !!data.foxtoolBackup;
+    const settings = sanitizeSettings(isNewFormat ? data.settings : parseJson(data[SETTINGS_KEY], {}));
+    const levels = sanitizeRecreationalLevels(isNewFormat ? data.recreationalLevels : parseJson(data[RECREATIONAL_LEVELS_KEY], {}));
+    const background = isNewFormat ? data.background : data[CUSTOM_BG_KEY];
+    return {
+      settings,
+      levels,
+      background: isValidBackground(background) ? background : null,
+      notes: data.notes || data.tabs ? parseNotesState(data.notes || data) : null,
+    };
+  }
+
+  function importBackupFile(file, onDone) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      let data;
-      try {
-        data = JSON.parse(reader.result);
-      } catch (err) {
+      const backup = readBackup(parseJson(reader.result, null));
+      if (!backup) {
         alert(t('alert.importInvalidFile'));
         return;
       }
-      let restoredAny = false;
-      EXPORT_STORAGE_KEYS.forEach((key) => {
-        if (data[key] == null) return;
-        try {
-          localStorage.setItem(key, data[key]);
-          restoredAny = true;
-        } catch (err) {
-          // quota dépassé sur cette clé précise : on continue avec les autres
-        }
-      });
-      if (!restoredAny) {
+      const hasSettings = Object.keys(backup.settings).length > 0;
+      const hasLevels = Object.keys(backup.levels).length > 0;
+      if (!hasSettings && !hasLevels && !backup.background && !backup.notes) {
         alert(t('alert.importNothingFound'));
         return;
       }
-      applyColorFilter();
-      applyChatColors();
-      applyCustomBackground();
-      applyMapOverlayVisibility();
-      applyDynamicFavicon(lastKnownLevel);
+      if (hasSettings) saveSettings(backup.settings);
+      if (hasLevels) writeDurable(RECREATIONAL_LEVELS_KEY, JSON.stringify({ ...loadRecreationalLevels(), ...backup.levels }));
+      if (backup.background && !saveCustomBackground(backup.background)) alert(t('alert.imageSaveFailed'));
+      if (backup.notes) replaceNotes(backup.notes);
+      currentLanguage = loadSettings().language;
+      applyAllCustomization();
       if (onDone) onDone();
     };
     reader.onerror = () => alert(t('alert.importReadFailed'));
@@ -4827,6 +5059,10 @@
             <input type="file" id="kc-customization-import" accept="application/json" />
           </label>
         </div>
+        <label class="kc-options-row" style="margin-top:8px;">
+          <input type="checkbox" id="kc-customization-export-notes" checked />
+          <span>${t('customization.exportNotes')}</span>
+        </label>
         <p class="kc-options-hint">${t('customization.backupHint')}</p>
         <label class="kc-options-row">
           <input type="checkbox" id="kc-customization-color-filter" ${settings.colorFilterEnabled ? 'checked' : ''} />
@@ -4850,6 +5086,11 @@
           <span>${t('customization.favicon')}</span>
         </label>
         <p class="kc-options-hint">${t('customization.faviconHint')}</p>
+        <label class="kc-options-row">
+          <input type="checkbox" id="kc-customization-xp-button" ${settings.showXpButton ? 'checked' : ''} />
+          <span>${t('customization.showXpButton')}</span>
+        </label>
+        <p class="kc-options-hint">${t('customization.showXpButtonHint')}</p>
         <label class="kc-options-row">
           <input type="checkbox" id="kc-customization-building-overlay" ${settings.hideBuildingOverlay ? 'checked' : ''} />
           <span>${t('customization.hideBuildingOverlay')}</span>
@@ -4907,18 +5148,15 @@
     `;
     document.body.appendChild(panel);
 
-    panel.querySelector('#kc-customization-export').addEventListener('click', () => exportCustomizationSettings());
+    panel.querySelector('#kc-customization-export').addEventListener('click', () => {
+      exportBackup(panel.querySelector('#kc-customization-export-notes').checked);
+    });
     panel.querySelector('#kc-customization-import').addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
-      importCustomizationSettingsFile(file, () => {
-        // Les valeurs affichées (cases, couleurs, curseurs) datent de la
-        // création du panneau : le plus simple et le plus sûr après un
-        // import est de reconstruire le panneau à neuf avec les valeurs
-        // fraîchement restaurées, plutôt que de mettre à jour chaque champ
-        // un par un.
-        panel.remove();
-        createCustomizationPanel();
-        openPanel('kc-customization-panel');
+      importBackupFile(file, () => {
+        // Langue, menu, cases et couleurs peuvent tous avoir changé : on
+        // reconstruit l'interface avec les valeurs restaurées.
+        rebuildAllPanels('kc-customization-panel');
       });
     });
 
@@ -4945,13 +5183,23 @@
     });
     hueInput.addEventListener('input', (e) => {
       hueValueLabel.textContent = `${e.target.value}°`;
-      debouncedSaveSettings({ colorFilterHue: parseInt(e.target.value, 10) });
+      saveSettingsSoon({ colorFilterHue: parseInt(e.target.value, 10) });
       applyColorFilter();
     });
 
     panel.querySelector('#kc-customization-favicon').addEventListener('change', (e) => {
       saveSettings({ faviconEnabled: e.target.checked });
       applyDynamicFavicon(lastKnownLevel);
+    });
+
+    panel.querySelector('#kc-customization-xp-button').addEventListener('change', (e) => {
+      saveSettings({ showXpButton: e.target.checked });
+      applyXpButtonVisibility();
+      refreshMenuList(); // l'entrée « Calculateur XP » du menu apparaît quand le bouton est masqué
+      if (!e.target.checked) {
+        const xpBtn = document.getElementById('kc-xp-toggle');
+        if (xpBtn) xpBtn.setAttribute('aria-expanded', 'false');
+      }
     });
 
     panel.querySelector('#kc-customization-building-overlay').addEventListener('change', (e) => {
@@ -4972,13 +5220,13 @@
     });
     chatColorInputs.forEach((input) => {
       input.addEventListener('input', (e) => {
-        debouncedSaveSettings({ [e.target.dataset.settingKey]: e.target.value });
+        saveSettingsSoon({ [e.target.dataset.settingKey]: e.target.value });
         applyChatColors();
       });
     });
     chatAlphaInputs.forEach((input) => {
       input.addEventListener('input', (e) => {
-        debouncedSaveSettings({ [e.target.dataset.alphaKey]: parseInt(e.target.value, 10) });
+        saveSettingsSoon({ [e.target.dataset.alphaKey]: parseInt(e.target.value, 10) });
         applyChatColors();
       });
     });
@@ -5278,6 +5526,22 @@
     if (!wasOpen) el.classList.add('kc-open');
   }
 
+  // Même technique que le masquage du bandeau des bâtiments (règle CSS
+  // !important dans une balise <style> dédiée) : elle s'applique au bouton
+  // quel que soit le moment où il est (re)créé, et ne dépend pas d'un style
+  // en ligne que d'autres CSS de la page pourraient contrecarrer.
+  function applyXpButtonVisibility() {
+    let styleEl = document.getElementById('kc-xp-visibility-style');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'kc-xp-visibility-style';
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = loadSettings().showXpButton ? '' : '#kc-xp-toggle { display: none !important; }';
+    const btn = document.getElementById('kc-xp-toggle');
+    if (btn) btn.style.display = '';
+  }
+
   function createXpToggleButton() {
     const btn = document.createElement('button');
     btn.id = 'kc-xp-toggle';
@@ -5286,6 +5550,7 @@
     btn.setAttribute('aria-label', t('xp.openAria'));
     btn.setAttribute('aria-expanded', 'false');
     document.body.appendChild(btn);
+    applyXpButtonVisibility();
 
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -5330,6 +5595,21 @@
 
   // --- Bouton + menu déroulant persistant ---
 
+  function fillMenuList(list) {
+    list.innerHTML = '';
+    getMenuItems().forEach((item) => {
+      const li = document.createElement('li');
+      li.textContent = item.label;
+      li.addEventListener('click', () => item.onSelect());
+      list.appendChild(li);
+    });
+  }
+
+  function refreshMenuList() {
+    const list = document.getElementById('kc-menu-list');
+    if (list) fillMenuList(list);
+  }
+
   function createMenu() {
     const btn = document.createElement('button');
     btn.id = 'kc-menu-btn';
@@ -5345,13 +5625,7 @@
       <ul id="kc-menu-list"></ul>
     `;
 
-    const list = panel.querySelector('#kc-menu-list');
-    getMenuItems().forEach((item) => {
-      const li = document.createElement('li');
-      li.textContent = item.label;
-      li.addEventListener('click', () => item.onSelect());
-      list.appendChild(li);
-    });
+    fillMenuList(panel.querySelector('#kc-menu-list'));
 
     document.body.appendChild(btn);
     document.body.appendChild(panel);
@@ -5385,7 +5659,8 @@
   // plus simple et plus fiable de retirer tous les panneaux et de les
   // reconstruire à neuf (comme on le fait déjà pour l'import de réglages)
   // que de mettre à jour chaque texte affiché un par un.
-  function rebuildAllPanelsForLanguageChange() {
+  function rebuildAllPanels(panelToOpen) {
+    flushNotesSave(); // une frappe en cours ne doit pas disparaître avec son panneau
     ['kc-menu-btn', 'kc-menu-panel', 'kc-xp-panel', 'kc-xp-toggle', 'kc-moderators-panel', 'kc-events-panel', 'kc-options-panel', 'kc-customization-panel', 'kc-realmstats-panel', 'kc-seasons-panel', 'kc-prices-panel', 'kc-externaltools-panel', 'kc-buildings-panel', 'kc-notes-panel', 'kc-changelog-panel', 'kc-calc'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.remove();
@@ -5408,9 +5683,7 @@
     createChangelogPanel();
     createCalcWidget();
 
-    // Rouvre le panneau Options (c'est de là que vient le changement de
-    // langue) pour que le résultat soit visible immédiatement.
-    openPanel('kc-options-panel');
+    openPanel(panelToOpen);
 
     // Redessine les données déjà chargées dans la nouvelle langue plutôt
     // que de forcer un nouvel appel réseau pour rien.
@@ -5424,9 +5697,24 @@
     refreshXpData();
   }
 
-  currentLanguage = loadSettings().language || 'fr';
-
+  currentLanguage = loadSettings().language;
   injectStyle();
+
+  // Deux copies installées (l'ancien nom et le nouveau, par exemple) se
+  // gênent : boutons en double, réglages sans effet. La seconde s'arrête et
+  // prévient. Tampermonkey isole chaque script, seule la page permet de le voir.
+  if (document.getElementById('kc-menu-btn')) {
+    showToast('duplicate.title', 'duplicate.text');
+    return;
+  }
+  setTimeout(() => {
+    if (document.querySelectorAll('#kc-menu-btn').length > 1) showToast('duplicate.title', 'duplicate.text');
+  }, 4000);
+  window.addEventListener('pagehide', () => {
+    flushSettings();
+    flushNotesSave();
+  });
+
   createMenu();
   createXpPanel();
   renderXpSparkline(loadXpSamples());
@@ -5448,14 +5736,9 @@
   createChangelogPanel();
   createCalcWidget();
   const WELCOME_SHOWN_KEY = 'kc_welcome_shown_v1';
-  const isFirstEverRun = !localStorage.getItem(WELCOME_SHOWN_KEY);
-  if (isFirstEverRun) {
-    showWelcomeToast();
-    try {
-      localStorage.setItem(WELCOME_SHOWN_KEY, '1');
-    } catch (err) {
-      // stockage indisponible : le message pourra réapparaître, sans gravité
-    }
+  if (!readDurable(WELCOME_SHOWN_KEY)) {
+    showToast('toast.title', 'toast.text');
+    writeDurable(WELCOME_SHOWN_KEY, '1');
   }
   refreshXpData();
   setInterval(refreshXpData, XP_POLL_INTERVAL_MS);
@@ -5479,11 +5762,11 @@
   // et les notifications de fin de construction/production (si activées).
   function pollMapOverview() {
     const overview = computeBuildingOverview();
+    if (loadSettings().notifyBuildingsEnabled) checkBuildingNotifications(overview);
     if (!overview) return; // pas sur la carte
     buildingsState.buildings = overview;
     const panel = document.getElementById('kc-buildings-panel');
     if (panel && panel.classList.contains('kc-open')) renderBuildingsList();
-    if (loadSettings().notifyBuildingsEnabled) checkBuildingNotifications(overview);
   }
   setInterval(pollMapOverview, 15000);
   pollMapOverview();
