@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FoxTool (bêta)
 // @namespace    https://github.com/Dwakoz
-// @version      1.35.0
-// @description  Extension communautaire pour Sim Companies, développée par le joueur TAMED FOX. Calculateur XP, modérateurs FR et plus à venir.
+// @version      1.37.0
+// @description  Extension communautaire pour Sim Companies, développée par le joueur TAMED FOX. Calculateur XP, badges VWAP, prix du marché, bloc-notes, calculatrice et personnalisation.
 // @author       TAMED FOX
 // @match        https://www.simcompanies.com/*
 // @match        https://simcompanies.com/*
@@ -89,6 +89,14 @@
         },
       },
       {
+        id: 'margin',
+        label: t('menu.margin'),
+        onSelect: () => {
+          openPanel('kc-margin-panel');
+          refreshMarginPanel();
+        },
+      },
+      {
         id: 'notes',
         label: t('menu.notes'),
         onSelect: () => {
@@ -132,7 +140,7 @@
         label: t('xp.title'),
         onSelect: () => {
           openPanel('kc-xp-panel');
-          if (document.getElementById('kc-xp-panel')?.classList.contains('kc-open')) refreshXpData();
+          refreshXpData();
         },
       });
     }
@@ -199,6 +207,14 @@
     hideBuildingOverlay: false,
     showXpButton: true,
     notifyBuildingsEnabled: false,
+    notifyPhase: true,
+    notifyEvents: true,
+    nextBuildingDisplay: 'pill',
+    marketFeePct: 3,
+  };
+  const SETTINGS_CHOICES = {
+    language: ['fr', 'en'],
+    nextBuildingDisplay: ['pill', 'title', 'both', 'off'],
   };
 
   // --- Stockage durable ---
@@ -296,8 +312,10 @@
     Object.keys(DEFAULT_SETTINGS).forEach((key) => {
       const value = raw[key];
       const reference = DEFAULT_SETTINGS[key];
-      if (key === 'language') {
-        if (value === 'fr' || value === 'en') clean[key] = value;
+      if (SETTINGS_CHOICES[key]) {
+        if (SETTINGS_CHOICES[key].includes(value)) clean[key] = value;
+      } else if (key === 'marketFeePct') {
+        if (typeof value === 'number' && value >= 0 && value <= 50) clean[key] = value; // seule valeur à décimales
       } else if (typeof reference === 'boolean') {
         if (typeof value === 'boolean') clean[key] = value;
       } else if (typeof reference === 'number') {
@@ -364,6 +382,7 @@
       settingsCache = { ...DEFAULT_SETTINGS, ...sanitizeSettings(parseJson(newValue, {})), ...pendingSettings };
       applyAllCustomization();
       refreshMenuList();
+      renderNextBuilding();
     });
   }
 
@@ -378,6 +397,92 @@
   const I18N = {
     fr: {
       'menu.openAria': 'Ouvrir le menu FoxTool',
+      'menu.margin': 'Marge de vente',
+      'common.save': 'Enregistrer',
+      'alerts.title': 'Alertes',
+      'watch.favorite': 'Ajouter ou retirer des favoris',
+      'watch.setAlert': 'Alerte de prix',
+      'watch.below': 'Sous $',
+      'watch.above': 'Au-dessus de $',
+      'watch.alertBelow': '{name} est à {price} (seuil : sous {limit})',
+      'watch.alertAbove': '{name} est à {price} (seuil : au-dessus de {limit})',
+      'watch.alertEvent': 'Événement sur {name} : {modifier} % jusqu\'au {until}',
+      'phase.changed': 'Phase économique : {from} → {to}',
+      'phase.tooltip': 'Phase économique actuelle, selon SimcoTools',
+      'next.readyOne': '{name} prêt',
+      'next.readyMany': '{count} prêts',
+      'next.ready': 'prêt',
+      'next.tooltip': 'Prochain bâtiment libre. Clic : liste des bâtiments. Glisser : déplacer.',
+      'notes.reminder': 'Rappel',
+      'notes.reminderClear': 'Supprimer le rappel',
+      'notes.reminderPast': 'Choisis une date à venir.',
+      'calc.pick': 'Récupérer un prix sur la page',
+      'calc.pickNone': 'Aucun nombre trouvé à cet endroit. Clique directement sur le prix.',
+      'calc.sendTitle': 'Envoyer à la calculatrice',
+      'options.notifyPhase': 'Prévenir quand la phase économique change',
+      'options.notifyEvents': 'Prévenir des événements sur mes favoris',
+      'options.notifyHint': 'Les favoris et les seuils de prix se règlent dans « Prix du marché ». Le jeu doit rester ouvert dans un onglet.',
+      'options.next': 'Prochain bâtiment libre',
+      'options.next.pill': 'Étiquette à l\'écran',
+      'options.next.title': 'Titre de l\'onglet',
+      'options.next.both': 'Les deux',
+      'options.next.off': 'Masqué',
+      'options.nextHint': 'Hors de la Carte, le compteur continue d\'après ta dernière visite. Repasse par la Carte après avoir relancé une production.',
+      'theme.hint': 'Thèmes prêts à l\'emploi, ou code d\'un autre joueur\u00a0:',
+      'theme.fox': 'Renard',
+      'theme.ocean': 'Océan',
+      'theme.forest': 'Forêt',
+      'theme.amethyst': 'Améthyste',
+      'theme.contrast': 'Contraste',
+      'theme.undo': 'Revenir à mes couleurs',
+      'theme.code': 'Code de thème',
+      'theme.apply': 'Appliquer',
+      'theme.copy': 'Mon code',
+      'theme.applied': 'Thème appliqué.',
+      'theme.invalid': 'Code incomplet ou incorrect. Recopie-le en entier.',
+      'theme.copied': 'Ton code est copié : colle-le où tu veux.',
+      'theme.copyManually': 'Copie le code sélectionné (Ctrl+C).',
+      'margin.title': 'Marge de vente',
+      'margin.exchange': 'Bourse',
+      'margin.contract': 'Contrat',
+      'margin.perUnit': 'Par unité',
+      'margin.total': 'Total',
+      'margin.choose': 'Choisir…',
+      'margin.samePrice': 'même prix',
+      'margin.fillIn': 'Renseigne au moins le coût et le prix de vente.',
+      'margin.pageRead': 'Coût et quantité lus sur la fiche de l\'entrepôt.',
+      'margin.pageHint': 'Ouvre ce panneau depuis la fiche d\'un produit de l\'entrepôt pour remplir le coût et la quantité automatiquement.',
+      'margin.priceHint': 'Moyenne du marché Q{quality} : {vwap}. Prix le plus bas, toutes qualités : {lowest}.',
+      'margin.breakEven': 'Pour ne rien perdre : {exchange} à la Bourse, {contract} en contrat.',
+      'margin.field.resource': 'Ressource',
+      'margin.field.quality': 'Qualité',
+      'margin.field.cost': 'Coût par unité ($)',
+      'margin.field.quantity': 'Quantité',
+      'margin.field.price': 'Prix de vente ($)',
+      'margin.field.contract': 'Prix en contrat ($)',
+      'margin.field.fee': 'Frais de Bourse (%)',
+      'margin.field.transport': 'Transport par unité',
+      'margin.field.transport-price': 'Prix du transport ($)',
+      'diag.warehouse': 'Fiche de l\'entrepôt',
+      'diag.goWarehouse': 'à tester sur un produit',
+      'diag.qualities': 'lue, {count} qualité(s)',
+      'unit.day': 'j',
+      'seasons.yearHint': "Dates affichées par l'encyclopédie du jeu en 2026. Elles changent d'une année à l'autre, surtout Ramadan et Pâques.",
+      'diag.run': 'Vérifier la compatibilité',
+      'diag.realm': 'Royaume',
+      'diag.level': 'Badge de niveau',
+      'diag.buildings': 'Bâtiments reconnus',
+      'diag.timers': 'Minuteries lues',
+      'diag.market': 'Offres de la Bourse',
+      'diag.contracts': 'Contrats entrants',
+      'diag.colors': 'Couleurs (repères présents)',
+      'diag.storage': 'Stockage',
+      'diag.notFound': 'introuvable',
+      'diag.browserOnly': 'navigateur seulement',
+      'diag.goMap': 'à tester sur la Carte',
+      'diag.goMarket': 'à tester sur la Bourse',
+      'diag.goContracts': 'à tester sur les contrats',
+      'diag.legend': 'FoxTool v{version}. ⚠ = non reconnu sur cette page : envoie une capture à TAMED FOX. Pour les couleurs, il est normal de ne pas tout trouver sur une seule page.',
       'xp.openAria': 'Ouvrir le calculateur XP',
       'menu.moderators': 'Modérateurs',
       'menu.events': 'Événements',
@@ -578,6 +683,92 @@
     },
     en: {
       'menu.openAria': 'Open the FoxTool menu',
+      'menu.margin': 'Sales margin',
+      'common.save': 'Save',
+      'alerts.title': 'Alerts',
+      'watch.favorite': 'Add to or remove from favorites',
+      'watch.setAlert': 'Price alert',
+      'watch.below': 'Below $',
+      'watch.above': 'Above $',
+      'watch.alertBelow': '{name} is at {price} (limit: below {limit})',
+      'watch.alertAbove': '{name} is at {price} (limit: above {limit})',
+      'watch.alertEvent': 'Event on {name}: {modifier}% until {until}',
+      'phase.changed': 'Economic phase: {from} → {to}',
+      'phase.tooltip': 'Current economic phase, from SimcoTools',
+      'next.readyOne': '{name} ready',
+      'next.readyMany': '{count} ready',
+      'next.ready': 'ready',
+      'next.tooltip': 'Next free building. Click: building list. Drag: move.',
+      'notes.reminder': 'Reminder',
+      'notes.reminderClear': 'Remove the reminder',
+      'notes.reminderPast': 'Pick a future date.',
+      'calc.pick': 'Pick a price from the page',
+      'calc.pickNone': 'No number found there. Click directly on the price.',
+      'calc.sendTitle': 'Send to the calculator',
+      'options.notifyPhase': 'Tell me when the economic phase changes',
+      'options.notifyEvents': 'Tell me about events on my favorites',
+      'options.notifyHint': 'Favorites and price limits are set in "Market prices". The game must stay open in a tab.',
+      'options.next': 'Next free building',
+      'options.next.pill': 'On-screen label',
+      'options.next.title': 'Tab title',
+      'options.next.both': 'Both',
+      'options.next.off': 'Hidden',
+      'options.nextHint': 'Away from the Map, the countdown relies on your last visit. Go back to the Map after restarting a production.',
+      'theme.hint': 'Ready-made themes, or another player\'s code:',
+      'theme.fox': 'Fox',
+      'theme.ocean': 'Ocean',
+      'theme.forest': 'Forest',
+      'theme.amethyst': 'Amethyst',
+      'theme.contrast': 'Contrast',
+      'theme.undo': 'Back to my colors',
+      'theme.code': 'Theme code',
+      'theme.apply': 'Apply',
+      'theme.copy': 'My code',
+      'theme.applied': 'Theme applied.',
+      'theme.invalid': 'Incomplete or incorrect code. Copy it in full.',
+      'theme.copied': 'Your code is copied: paste it anywhere.',
+      'theme.copyManually': 'Copy the selected code (Ctrl+C).',
+      'margin.title': 'Sales margin',
+      'margin.exchange': 'Exchange',
+      'margin.contract': 'Contract',
+      'margin.perUnit': 'Per unit',
+      'margin.total': 'Total',
+      'margin.choose': 'Choose…',
+      'margin.samePrice': 'same price',
+      'margin.fillIn': 'Enter at least the cost and the selling price.',
+      'margin.pageRead': 'Cost and quantity read from the warehouse page.',
+      'margin.pageHint': 'Open this panel from a product page in the warehouse to fill in the cost and quantity automatically.',
+      'margin.priceHint': 'Market average Q{quality}: {vwap}. Lowest price, any quality: {lowest}.',
+      'margin.breakEven': 'To break even: {exchange} on the Exchange, {contract} by contract.',
+      'margin.field.resource': 'Resource',
+      'margin.field.quality': 'Quality',
+      'margin.field.cost': 'Cost per unit ($)',
+      'margin.field.quantity': 'Quantity',
+      'margin.field.price': 'Selling price ($)',
+      'margin.field.contract': 'Contract price ($)',
+      'margin.field.fee': 'Exchange fee (%)',
+      'margin.field.transport': 'Transport per unit',
+      'margin.field.transport-price': 'Transport price ($)',
+      'diag.warehouse': 'Warehouse product page',
+      'diag.goWarehouse': 'test on a product',
+      'diag.qualities': 'read, {count} quality level(s)',
+      'unit.day': 'd',
+      'seasons.yearHint': 'Dates shown by the in-game encyclopedia in 2026. They change from year to year, especially Ramadan and Easter.',
+      'diag.run': 'Check compatibility',
+      'diag.realm': 'Realm',
+      'diag.level': 'Level badge',
+      'diag.buildings': 'Buildings recognized',
+      'diag.timers': 'Timers read',
+      'diag.market': 'Exchange offers',
+      'diag.contracts': 'Incoming contracts',
+      'diag.colors': 'Colors (markers present)',
+      'diag.storage': 'Storage',
+      'diag.notFound': 'not found',
+      'diag.browserOnly': 'browser only',
+      'diag.goMap': 'test on the Map',
+      'diag.goMarket': 'test on the Exchange',
+      'diag.goContracts': 'test on contracts',
+      'diag.legend': 'FoxTool v{version}. ⚠ = not recognized on this page: send a screenshot to TAMED FOX. For colors, not finding everything on a single page is normal.',
       'xp.openAria': 'Open the XP calculator',
       'menu.moderators': 'Moderators',
       'menu.events': 'Events',
@@ -782,7 +973,7 @@
     let str = dict[key] != null ? dict[key] : I18N.fr[key] != null ? I18N.fr[key] : key;
     if (vars) {
       Object.keys(vars).forEach((k) => {
-        str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), vars[k]);
+        str = str.split(`{${k}}`).join(vars[k]);
       });
     }
     return str;
@@ -790,6 +981,15 @@
 
   function localeTag() {
     return currentLanguage === 'en' ? 'en-US' : 'fr-FR';
+  }
+
+  // Les deux sites suivent la même règle : /fr/… en français, sans préfixe en anglais.
+  function localizedUrl(origin, path) {
+    return `${origin}/${currentLanguage === 'fr' ? 'fr/' : ''}${path}`;
+  }
+
+  function simcotoolsMarketUrl(realmId, resourceId) {
+    return localizedUrl('https://simcotools.com', `market/${realmId}/${resourceId}`);
   }
 
   // --- Filtre de couleur ---
@@ -1071,6 +1271,86 @@
   ];
 
   const STYLE = `
+    .kc-panel {
+      position: fixed;
+      top: 108px;
+      right: 16px;
+      background: #10151F;
+      color: #EDE6D8;
+      border-left: 4px solid #E8A33D;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      z-index: 2147483000;
+      transform-origin: top right;
+      transform: scale(0.96);
+      opacity: 0;
+      pointer-events: none;
+      max-width: calc(100vw - 48px);
+      max-height: 80vh;
+      max-height: min(80vh, calc(100dvh - 124px));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      outline: none;
+      visibility: hidden; /* sinon la touche Tab parcourt des panneaux invisibles */
+      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease, visibility 0s linear 0.18s;
+    }
+    .kc-panel.kc-open {
+      transform: scale(1);
+      opacity: 1;
+      pointer-events: auto;
+      visibility: visible;
+      transition-delay: 0s;
+    }
+    .kc-panel-title {
+      padding: 8px 16px;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 11px;
+      letter-spacing: 0.02em;
+      color: #9FB0C3;
+      background: #1B2436;
+      border-bottom: 1px solid #3E7C74;
+      display: block;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    .kc-panel-footer {
+      display: flex;
+      position: sticky;
+      bottom: 0;
+      background: #10151F;
+    }
+    .kc-btn {
+      appearance: none;
+      border: 1px solid #3E7C74;
+      background: transparent;
+      color: #EDE6D8;
+      font-size: 12px;
+      padding: 6px 14px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .kc-btn:hover {
+      background: #1B2436;
+    }
+    .kc-btn:focus-visible {
+      outline: 2px solid #E8A33D;
+      outline-offset: 2px;
+    }
+    .kc-field {
+      background: #1B2436;
+      border: 1px solid #3E7C74;
+      color: #EDE6D8;
+      font-size: 12px;
+    }
+    .kc-empty {
+      font-size: 12px;
+      color: #9FB0C3;
+    }
+    .kc-panel-controls {
+      display: flex;
+      gap: 8px;
+    }
     #kc-xp-toggle {
       position: fixed;
       top: 64px;
@@ -1134,42 +1414,14 @@
       transform: rotate(180deg);
     }
     #kc-menu-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 260px;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-menu-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-menu-header {
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
     }
     #kc-menu-list {
       list-style: none;
       margin: 0;
       padding: 4px 0;
     }
-    #kc-menu-list li {
+    #kc-menu-list button {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1177,8 +1429,14 @@
       padding: 10px 16px;
       font-size: 13px;
       cursor: pointer;
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-family: inherit;
+      text-align: left;
     }
-    #kc-menu-list li:hover {
+    #kc-menu-list button:hover {
       background: #1B2436;
     }
     #kc-toast {
@@ -1201,16 +1459,6 @@
       transform: translateX(0);
       opacity: 1;
     }
-    #kc-toast-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-    }
     #kc-toast-body {
       padding: 16px;
     }
@@ -1220,66 +1468,18 @@
       font-weight: 600;
       color: #EDE6D8;
     }
-    #kc-toast-text {
+    .kc-toast-text {
       margin: 0;
       font-size: 13px;
       line-height: 1.5;
       color: #C7D0DB;
     }
     #kc-toast-footer {
-      display: flex;
       justify-content: flex-end;
       padding: 0 16px 16px;
     }
-    #kc-toast-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-toast-close:hover {
-      background: #1B2436;
-    }
-    #kc-toast-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-xp-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 300px;
-      max-width: calc(100vw - 48px);
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-xp-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-xp-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
     }
     #kc-xp-body {
       padding: 16px;
@@ -1371,62 +1571,11 @@
       padding: 3px 6px;
     }
     #kc-xp-footer {
-      display: flex;
       justify-content: space-between;
       padding: 12px 16px 16px;
     }
-    #kc-xp-refresh,
-    #kc-xp-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-xp-refresh:hover,
-    #kc-xp-close:hover {
-      background: #1B2436;
-    }
-    #kc-xp-refresh:focus-visible,
-    #kc-xp-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-moderators-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 280px;
-      max-width: calc(100vw - 48px);
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-moderators-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-moderators-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
     }
     #kc-moderators-body {
       padding: 4px 0;
@@ -1455,129 +1604,27 @@
       color: #9FB0C3;
     }
     #kc-moderators-footer {
-      display: flex;
       justify-content: flex-end;
       padding: 8px 16px 16px;
     }
-    #kc-moderators-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-moderators-close:hover {
-      background: #1B2436;
-    }
-    #kc-moderators-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-externaltools-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 280px;
-      max-width: calc(100vw - 48px);
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-externaltools-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-externaltools-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
     }
     #kc-externaltools-body {
       padding: 4px 0;
     }
     #kc-externaltools-footer {
-      display: flex;
       justify-content: flex-end;
       padding: 8px 16px 16px;
     }
-    #kc-externaltools-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-externaltools-close:hover {
-      background: #1B2436;
-    }
-    #kc-externaltools-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-events-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 380px;
-      max-width: calc(100vw - 48px);
-      max-height: 70vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-events-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-events-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-      position: sticky;
-      top: 0;
     }
     #kc-events-body {
       padding: 4px 8px;
     }
     #kc-events-empty {
       padding: 16px;
-      font-size: 12px;
-      color: #9FB0C3;
     }
     .kc-events-table {
       width: 100%;
@@ -1629,128 +1676,21 @@
       font-size: 11px;
     }
     #kc-events-footer {
-      display: flex;
       justify-content: space-between;
       padding: 8px 16px 16px;
-      position: sticky;
-      bottom: 0;
-      background: #10151F;
-    }
-    #kc-events-refresh,
-    #kc-events-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-events-refresh:hover,
-    #kc-events-close:hover {
-      background: #1B2436;
-    }
-    #kc-events-refresh:focus-visible,
-    #kc-events-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
     }
     #kc-options-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 300px;
-      max-width: calc(100vw - 48px);
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-options-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-options-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
     }
     #kc-options-body {
       padding: 16px;
     }
     #kc-options-footer {
-      display: flex;
       justify-content: flex-end;
       padding: 0 16px 16px;
     }
-    #kc-options-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-options-close:hover {
-      background: #1B2436;
-    }
-    #kc-options-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-customization-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 300px;
-      max-width: calc(100vw - 48px);
-      max-height: 80vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-customization-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-customization-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-      position: sticky;
-      top: 0;
-      z-index: 1;
     }
     #kc-customization-body {
       padding: 16px;
@@ -1875,29 +1815,8 @@
       opacity: 0.5;
     }
     #kc-customization-footer {
-      display: flex;
       justify-content: flex-end;
       padding: 0 16px 16px;
-      position: sticky;
-      bottom: 0;
-      background: #10151F;
-    }
-    #kc-customization-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-customization-close:hover {
-      background: #1B2436;
-    }
-    #kc-customization-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
     }
     .kc-vwap-badge {
       display: inline-block;
@@ -1921,42 +1840,7 @@
       background: rgba(224, 107, 107, 0.15);
     }
     #kc-realmstats-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 320px;
-      max-width: calc(100vw - 48px);
-      max-height: 75vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-realmstats-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-realmstats-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-      position: sticky;
-      top: 0;
-      z-index: 1;
     }
     #kc-realmstats-summary {
       display: flex;
@@ -1992,23 +1876,13 @@
       background: rgba(224, 107, 107, 0.15);
     }
     #kc-realmstats-controls {
-      display: flex;
-      gap: 8px;
       padding: 0 16px 12px;
     }
     #kc-realmstats-search {
       flex: 1;
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
-      font-size: 12px;
       padding: 5px 8px;
     }
     #kc-realmstats-sort {
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
-      font-size: 12px;
       padding: 5px 4px;
     }
     #kc-realmstats-list {
@@ -2041,70 +1915,13 @@
     }
     #kc-realmstats-empty {
       padding: 16px;
-      font-size: 12px;
-      color: #9FB0C3;
     }
     #kc-realmstats-footer {
-      display: flex;
       justify-content: space-between;
       padding: 8px 16px 16px;
     }
-    #kc-realmstats-refresh,
-    #kc-realmstats-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-realmstats-refresh:hover,
-    #kc-realmstats-close:hover {
-      background: #1B2436;
-    }
-    #kc-realmstats-refresh:focus-visible,
-    #kc-realmstats-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-seasons-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 300px;
-      max-width: calc(100vw - 48px);
-      max-height: 75vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-seasons-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-seasons-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-      position: sticky;
-      top: 0;
     }
     #kc-seasons-body {
       padding: 12px 16px 4px;
@@ -2148,64 +1965,8 @@
       color: #9FB0C3;
     }
     #kc-seasons-footer {
-      display: flex;
       justify-content: flex-end;
       padding: 4px 16px 16px;
-    }
-    #kc-seasons-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-seasons-close:hover {
-      background: #1B2436;
-    }
-    #kc-seasons-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
-    #kc-prices-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
-      width: 300px;
-      max-width: calc(100vw - 48px);
-      max-height: 75vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-prices-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-prices-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-      position: sticky;
-      top: 0;
-      z-index: 1;
     }
     #kc-prices-hint {
       margin: 8px 16px 0;
@@ -2213,23 +1974,13 @@
       color: #9FB0C3;
     }
     #kc-prices-controls {
-      display: flex;
-      gap: 8px;
       padding: 10px 16px 8px;
     }
     #kc-prices-search {
       flex: 1;
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
-      font-size: 12px;
       padding: 5px 8px;
     }
     #kc-prices-sort {
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
-      font-size: 12px;
       padding: 5px 4px;
     }
     #kc-prices-body {
@@ -2237,8 +1988,6 @@
     }
     #kc-prices-empty {
       padding: 10px 8px 16px;
-      font-size: 12px;
-      color: #9FB0C3;
     }
     .kc-prices-table {
       width: 100%;
@@ -2287,89 +2036,20 @@
       color: #E06B6B;
     }
     #kc-prices-footer {
-      display: flex;
       justify-content: space-between;
       padding: 8px 16px 16px;
-      position: sticky;
-      bottom: 0;
-      background: #10151F;
-    }
-    #kc-prices-refresh,
-    #kc-prices-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-prices-refresh:hover,
-    #kc-prices-close:hover {
-      background: #1B2436;
-    }
-    #kc-prices-refresh:focus-visible,
-    #kc-prices-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
     }
     #kc-buildings-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 320px;
-      max-width: calc(100vw - 48px);
-      max-height: 75vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-buildings-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-buildings-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-      position: sticky;
-      top: 0;
-      z-index: 1;
     }
     #kc-buildings-controls {
-      display: flex;
-      gap: 8px;
       padding: 12px 16px;
     }
     #kc-buildings-search {
       flex: 1;
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
-      font-size: 12px;
       padding: 5px 8px;
     }
     #kc-buildings-sort {
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
-      font-size: 12px;
       padding: 5px 4px;
     }
     #kc-buildings-list {
@@ -2406,71 +2086,13 @@
     }
     #kc-buildings-empty {
       padding: 16px;
-      font-size: 12px;
-      color: #9FB0C3;
     }
     #kc-buildings-footer {
-      display: flex;
       justify-content: space-between;
       padding: 8px 16px 16px;
     }
-    #kc-buildings-refresh,
-    #kc-buildings-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-buildings-refresh:hover,
-    #kc-buildings-close:hover {
-      background: #1B2436;
-    }
-    #kc-buildings-refresh:focus-visible,
-    #kc-buildings-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-changelog-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 360px;
-      max-width: calc(100vw - 48px);
-      max-height: 75vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-changelog-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-changelog-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
-      position: sticky;
-      top: 0;
-      z-index: 1;
     }
     #kc-changelog-list {
       padding: 4px 16px 0;
@@ -2499,61 +2121,11 @@
       margin-bottom: 4px;
     }
     #kc-changelog-footer {
-      display: flex;
       justify-content: flex-end;
       padding: 8px 16px 16px;
     }
-    #kc-changelog-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-changelog-close:hover {
-      background: #1B2436;
-    }
-    #kc-changelog-close:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
-    }
     #kc-notes-panel {
-      position: fixed;
-      top: 108px;
-      right: 16px;
       width: 360px;
-      max-width: calc(100vw - 48px);
-      max-height: 80vh;
-      overflow-y: auto;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      z-index: 2147483000;
-      transform-origin: top right;
-      transform: scale(0.96);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
-    }
-    #kc-notes-panel.kc-open {
-      transform: scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #kc-notes-status {
-      display: block;
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
     }
     #kc-notes-tabs {
       display: flex;
@@ -2630,35 +2202,14 @@
       cursor: pointer;
     }
     #kc-notes-footer {
-      display: flex;
       justify-content: space-between;
       gap: 8px;
       padding: 8px 16px 16px;
-    }
-    #kc-notes-rename,
-    #kc-notes-delete,
-    #kc-notes-close {
-      appearance: none;
-      border: 1px solid #3E7C74;
-      background: transparent;
-      color: #EDE6D8;
-      font-size: 12px;
-      padding: 6px 14px;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-    #kc-notes-rename:hover,
-    #kc-notes-delete:hover,
-    #kc-notes-close:hover {
-      background: #1B2436;
     }
     #kc-notes-delete:disabled {
       opacity: 0.4;
       cursor: not-allowed;
     }
-    #kc-notes-rename:focus-visible,
-    #kc-notes-delete:focus-visible,
-    #kc-notes-close:focus-visible,
     .kc-notes-tab:focus-visible {
       outline: 2px solid #E8A33D;
       outline-offset: 2px;
@@ -2782,8 +2333,224 @@
       outline: 2px solid #E8A33D;
       outline-offset: 1px;
     }
+    #kc-menu-list button:focus-visible {
+      outline: 2px solid #E8A33D;
+      outline-offset: -2px;
+    }
+    .kc-diag-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 0;
+      font-size: 12px;
+      border-bottom: 1px solid #1B2436;
+    }
+    .kc-diag-ok {
+      color: #6FBF73;
+    }
+    .kc-diag-off {
+      color: #9FB0C3;
+    }
+    .kc-diag-warn {
+      color: #E06B6B;
+    }
+    .kc-diag-state {
+      text-align: right;
+      flex-shrink: 0;
+    }
+    #kc-margin-panel {
+      width: 340px;
+    }
+    #kc-prices-panel {
+      width: 340px;
+    }
+    #kc-prices-body thead th:nth-child(2) {
+      text-align: left;
+    }
+    #kc-margin-body {
+      padding: 12px 16px;
+    }
+    .kc-margin-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+    .kc-margin-row .kc-field {
+      box-sizing: border-box;
+      flex: 0 0 150px;
+      width: 150px;
+    }
+    #kc-margin-result {
+      margin-top: 14px;
+    }
+    #kc-margin-result td:not(:first-child),
+    .kc-price-value {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .kc-best td:first-child::after {
+      content: ' ★';
+      color: #E8A33D;
+    }
+    #kc-margin-footer {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 16px 16px;
+    }
+    .kc-icon-btn,
+    .kc-link-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #9FB0C3;
+      font: inherit;
+      line-height: 1;
+      padding: 4px;
+      cursor: pointer;
+    }
+    .kc-link-btn {
+      color: inherit;
+      padding: 0;
+    }
+    .kc-link-btn:hover {
+      text-decoration: underline;
+    }
+    .kc-icon-btn.kc-on {
+      color: #E8A33D;
+    }
+    [data-alert]:not(.kc-on) {
+      filter: grayscale(1);
+      opacity: 0.45;
+    }
+    .kc-icon-btn:focus-visible,
+    .kc-link-btn:focus-visible,
+    .kc-theme-btn:focus-visible,
+    #kc-next:focus-visible {
+      outline: 2px solid #E8A33D;
+      outline-offset: 1px;
+    }
+    .kc-prices-table td.kc-price-star {
+      width: 1px;
+      padding: 2px;
+    }
+    .kc-alert-editor td {
+      background: #1B2436;
+    }
+    .kc-alert-editor label {
+      display: inline-block;
+      margin: 0 8px 6px 0;
+      font-size: 11px;
+    }
+    .kc-alert-editor .kc-field {
+      width: 70px;
+    }
+    #kc-menu-phase {
+      float: right;
+    }
+    .kc-block-field {
+      display: block;
+      width: 100%;
+      margin-top: 8px;
+    }
+    #kc-notes-reminder-row,
+    #kc-theme-code-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+    #kc-notes-reminder {
+      flex: 1;
+      min-width: 0;
+      color-scheme: dark;
+    }
+    #kc-theme-code {
+      flex: 1;
+      min-width: 0;
+    }
+    #kc-theme-code-row .kc-btn {
+      padding: 5px 8px;
+    }
+    #kc-theme-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .kc-theme-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid;
+      font-size: 11px;
+      padding: 5px 9px;
+      cursor: pointer;
+    }
+    .kc-theme-btn span {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+    #kc-next {
+      position: fixed;
+      top: 112px;
+      right: 16px;
+      max-width: calc(100vw - 32px);
+      padding: 6px 12px;
+      border: 1px solid #3E7C74;
+      background: rgba(16, 21, 31, 0.92);
+      color: #EDE6D8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      touch-action: none;
+      z-index: 2147482998;
+    }
+    #kc-next.kc-ready {
+      border-color: #6FBF73;
+    }
+    #kc-calc-pick {
+      margin-left: auto;
+      font-size: 16px;
+    }
+    .kc-picking,
+    .kc-picking * {
+      cursor: crosshair !important;
+    }
+    /* Téléphone ou fenêtre étroite : les panneaux prennent toute la largeur */
+    @media (max-width: 480px) {
+      .kc-panel:not(#kc-menu-panel) {
+        left: 8px;
+        right: 8px;
+        width: auto;
+        max-width: none;
+      }
+      .kc-panel input:not([type='checkbox']):not([type='range']):not([type='color']):not([type='file']),
+      .kc-panel select,
+      .kc-panel textarea {
+        font-size: 16px; /* en dessous, iOS zoome sur la page à chaque saisie */
+      }
+    }
+    /* Écran bas (téléphone en paysage) : on gagne la hauteur du bouton */
+    @media (max-height: 420px) {
+      .kc-panel {
+        top: 8px;
+        max-height: calc(100vh - 16px);
+        z-index: 2147483001;
+      }
+    }
     @media (prefers-reduced-motion: reduce) {
-      #kc-toast, #kc-menu-panel, #kc-xp-panel, #kc-moderators-panel, #kc-events-panel, #kc-options-panel, #kc-customization-panel, #kc-realmstats-panel, #kc-seasons-panel, #kc-prices-panel, #kc-externaltools-panel, #kc-buildings-panel, #kc-notes-panel, #kc-changelog-panel {
+      #kc-toast,
+      .kc-panel {
         transition: opacity 0.3s ease;
         transform: none;
       }
@@ -2805,6 +2572,24 @@
       .replace(/'/g, '&#39;');
   }
 
+  // Coque commune à tous les panneaux. Les touches frappées dedans ne
+  // remontent pas au jeu (raccourcis clavier), sauf Échap qui ferme.
+  function newPanel(id) {
+    const panel = document.createElement('div');
+    panel.id = id;
+    panel.className = 'kc-panel';
+    panel.tabIndex = -1;
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-labelledby', id === 'kc-menu-panel' ? 'kc-menu-header' : id.replace(/-panel$/, '-status'));
+    ['keydown', 'keyup', 'keypress'].forEach((type) => {
+      panel.addEventListener(type, (e) => {
+        e.stopPropagation();
+        if (type === 'keydown' && e.key === 'Escape') dismissPanels();
+      });
+    });
+    return panel;
+  }
+
   function injectStyle() {
     const styleEl = document.createElement('style');
     styleEl.id = 'kc-toolkit-style';
@@ -2815,32 +2600,72 @@
   // --- Toast de bienvenue (affiché au premier chargement, puis rejouable via le menu) ---
 
   function showToast(titleKey, textKey) {
-    const existing = document.getElementById('kc-toast');
-    if (existing) existing.remove();
+    showToastText(t(titleKey), [t(textKey)]);
+  }
 
+  function showToastText(title, lines) {
+    document.getElementById('kc-toast')?.remove();
     const toast = document.createElement('div');
     toast.id = 'kc-toast';
     toast.setAttribute('role', 'status');
     toast.innerHTML = `
-      <span id="kc-toast-status">FoxTool</span>
+      <span id="kc-toast-status" class="kc-panel-title">FoxTool</span>
       <div id="kc-toast-body">
-        <p id="kc-toast-title">${t(titleKey)}</p>
-        <p id="kc-toast-text">${t(textKey)}</p>
+        <p id="kc-toast-title">${escapeHtml(title)}</p>
+        ${lines.map((line) => `<p class="kc-toast-text">${escapeHtml(line)}</p>`).join('')}
       </div>
-      <div id="kc-toast-footer">
-        <button id="kc-toast-close" type="button">${t('common.close')}</button>
+      <div id="kc-toast-footer" class="kc-panel-footer">
+        <button id="kc-toast-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(toast);
-
     requestAnimationFrame(() => {
       requestAnimationFrame(() => toast.classList.add('kc-visible'));
     });
-
-    document.getElementById('kc-toast-close').addEventListener('click', () => {
+    toast.querySelector('#kc-toast-close').addEventListener('click', () => {
+      pendingAlerts = [];
       toast.classList.remove('kc-visible');
       setTimeout(() => toast.remove(), 500);
     });
+  }
+
+  // --- Alertes (bâtiments, prix, événements, phase, rappels) ---
+  //
+  // Notification du navigateur si le joueur l'a autorisée, sinon message dans
+  // la page : une alerte demandée n'est jamais perdue en silence.
+  const ALERTS_SHOWN_MAX = 5;
+  let pendingAlerts = []; // messages pas encore fermés, regroupés dans un seul encart
+
+  function announce(body, tag) {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification('FoxTool', { body, tag, icon: 'https://www.simcompanies.com/favicon.ico' });
+        return;
+      } catch (err) {
+        // indisponible dans ce contexte (certains mobiles) : on affiche dans la page
+      }
+    }
+    pendingAlerts = [...pendingAlerts, body].slice(-ALERTS_SHOWN_MAX);
+    showToastText(t('alerts.title'), pendingAlerts);
+  }
+
+  // À appeler dans le clic du joueur, comme l'exigent les navigateurs.
+  function askNotificationPermission() {
+    if (!('Notification' in window)) return Promise.resolve(false);
+    if (Notification.permission !== 'default') return Promise.resolve(Notification.permission === 'granted');
+    return Promise.resolve(Notification.requestPermission()).then((permission) => permission === 'granted');
+  }
+
+  // Plusieurs onglets du jeu peuvent être ouverts : un seul fait la demande.
+  const POLL_CLAIMS_KEY = 'kc_poll_claims_v1';
+
+  function claimPoll(name, intervalMs) {
+    const claims = parseJson(readLocal(POLL_CLAIMS_KEY), {});
+    const now = Date.now();
+    if (now - (claims[name] || 0) < intervalMs) return false;
+    claims[name] = now;
+    writeLocal(POLL_CLAIMS_KEY, JSON.stringify(claims));
+    return true;
   }
 
   // --- Changelog intégré ---
@@ -2941,6 +2766,46 @@
         'The tool retries by itself if the game does not answer on load, and warns you if it is installed twice.',
       ],
     },
+    '1.36.0': {
+      fr: [
+        'Clavier : le menu et tous les panneaux s\'utilisent au clavier, et Échap ferme partout.',
+        'Petits écrans : panneaux en pleine largeur et menu défilant sur téléphone.',
+        'Options : nouveau bouton « Vérifier la compatibilité », utile après une mise à jour du jeu.',
+        'Anglais : noms des ressources, durées et liens dans la bonne langue.',
+        'Chargement allégé : les panneaux sont créés à leur ouverture, et les vérifications s\'arrêtent quand l\'onglet est caché.',
+      ],
+      en: [
+        'Keyboard: the menu and every panel work with the keyboard, and Escape closes everywhere.',
+        'Small screens: full-width panels and scrolling menu on phones.',
+        'Options: new "Check compatibility" button, handy after a game update.',
+        'English: resource names, durations and links now in the right language.',
+        'Lighter loading: panels are created when opened, and checks pause while the tab is hidden.',
+      ],
+    },
+    '1.37.0': {
+      fr: [
+        'Prix du marché : favoris (★) en tête de liste et alertes de prix (🔔).',
+        'Nouveau panneau « Marge de vente » : compare la Bourse et un contrat, frais et transport compris.',
+        'Prochain bâtiment libre : compteur déplaçable à l\'écran et/ou dans le titre de l\'onglet (réglable dans Options).',
+        'Phase économique affichée dans le menu, avec une alerte quand elle change.',
+        'Alerte quand un événement touche une ressource favorite.',
+        'Bloc-notes : un rappel à la date et l\'heure de ton choix sur chaque onglet.',
+        'Calculatrice : clique sur un prix de l\'outil, ou vise n\'importe quel prix du jeu avec ⌖.',
+        'Personnalisation : 5 thèmes prêts à l\'emploi et un code pour partager le tien.',
+        'Jeu en anglais : première prise en charge des badges VWAP et des bâtiments (à confirmer).',
+      ],
+      en: [
+        'Market prices: favorites (★) at the top of the list and price alerts (🔔).',
+        'New "Sales margin" panel: compares the Exchange and a contract, fees and transport included.',
+        'Next free building: movable on-screen countdown and/or in the tab title (see Options).',
+        'Economic phase shown in the menu, with an alert when it changes.',
+        'Alert when an event affects a favorite resource.',
+        'Notepad: a reminder at the date and time of your choice on each tab.',
+        'Calculator: click a price in the tool, or pick any price in the game with ⌖.',
+        'Customization: 5 ready-made themes and a code to share yours.',
+        'Game in English: first support for VWAP badges and buildings (to be confirmed).',
+      ],
+    },
   };
 
   // Panneau « Nouveautés » : historique complet des changements, consultable
@@ -2982,18 +2847,16 @@
   }
 
   function createChangelogPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-changelog-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-changelog-panel');
     panel.innerHTML = `
-      <span id="kc-changelog-status">FoxTool — ${t('changelog.title')}</span>
+      <span id="kc-changelog-status" class="kc-panel-title">FoxTool — ${t('changelog.title')}</span>
       <div id="kc-changelog-list"></div>
-      <div id="kc-changelog-footer">
-        <button id="kc-changelog-close" type="button">${t('common.close')}</button>
+      <div id="kc-changelog-footer" class="kc-panel-footer">
+        <button id="kc-changelog-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
-    panel.querySelector('#kc-changelog-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-changelog-close').addEventListener('click', dismissPanels);
     renderChangelogPanel();
   }
 
@@ -3095,17 +2958,19 @@
     ctx.fill();
   }
 
-  function formatDuration(hours) {
-    if (!isFinite(hours) || hours < 0) return '—';
-    const totalMinutes = Math.round(hours * 60);
+  // 1573 → « 1j 2h 13m » (« 1d 2h 13m » en anglais)
+  function formatMinutes(totalMinutes) {
     const days = Math.floor(totalMinutes / 1440);
-    const hrs = Math.floor((totalMinutes % 1440) / 60);
-    const mins = totalMinutes % 60;
+    const hours = Math.floor((totalMinutes % 1440) / 60);
     const parts = [];
-    if (days > 0) parts.push(`${days}j`);
-    if (days > 0 || hrs > 0) parts.push(`${hrs}h`);
-    parts.push(`${mins}m`);
+    if (days > 0) parts.push(`${days}${t('unit.day')}`);
+    if (days > 0 || hours > 0) parts.push(`${hours}h`);
+    parts.push(`${totalMinutes % 60}m`);
     return parts.join(' ');
+  }
+
+  function formatDuration(hours) {
+    return isFinite(hours) && hours >= 0 ? formatMinutes(Math.round(hours * 60)) : '—';
   }
 
   const FETCH_TIMEOUT_MS = 10_000; // au-delà de 10s, on abandonne plutôt que d'attendre indéfiniment
@@ -3137,12 +3002,16 @@
   // correspondre à la liste des noms de ressources (déjà en cache pour les
   // Événements/Prix du marché) pour retrouver l'ID nécessaire au VWAP.
 
-  const CONTRACT_ROW_SELECTOR = 'div[aria-label^="Contrat entrant"]';
-  const CONTRACT_ARIA_REGEX = /Contrat entrant,\s*[\d\s]+\s+(.+?)\s+qualité\s*(\d+),\s*à\s*([\d\s.,]+)\$\s*par unité/i;
+  // Les libellés français viennent du vrai jeu ; les anglais sont déduits de la
+  // même structure et restent à confirmer (le diagnostic dit s'ils sont lus).
+  const CONTRACT_ROW_SELECTOR = 'div[aria-label^="Contrat entrant"], div[aria-label^="Incoming contract"]';
+  const CONTRACT_ARIA_REGEX =
+    /^(?:Contrat entrant|Incoming contract),\s*\d[\d\s,.]*\s+(.+?)\s+(qualité|quality)\s*(\d+),\s*(?:à|at|for)\s*\$?\s*(\d[\d\s.,]*?)\s*\$?\s*(?:par unité|per unit|each)/i;
 
-  // "2,3" → 2.3 ; "1 340,5" → 1340.5 ; "1,340.5" → 1340.5
-  function parseGameNumber(text) {
-    const compact = text.replace(/\s/g, '');
+  // Français : "2,3" → 2.3, "1 340,5" → 1340.5. Anglais : "1,340.5" → 1340.5.
+  function parseGameNumber(text, language = 'fr') {
+    const compact = String(text).replace(/\s/g, '');
+    if (language === 'en') return parseFloat(compact.replace(/,/g, ''));
     const lastComma = compact.lastIndexOf(',');
     const lastDot = compact.lastIndexOf('.');
     if (lastComma >= 0 && lastDot >= 0) {
@@ -3152,22 +3021,21 @@
     return parseFloat(compact.replace(',', '.'));
   }
 
+  // Langue du JEU (pas celle de l'outil) : /fr/… en français, sans préfixe en anglais.
+  function gameLanguage() {
+    if (/^\/fr(\/|$)/.test(location.pathname)) return 'fr';
+    return /^fr/i.test(document.documentElement.lang) ? 'fr' : 'en';
+  }
+
   const contractVwapCache = {}; // clé "realmId:resourceId" → { map: qualité→vwap, fetchedAt }
   const CONTRACT_VWAP_MAX_AGE_MS = 10 * 60 * 1000; // au-delà de 10 min, on redemande un VWAP frais
-  let resourceKindByNameCache = null;
-  let resourceKindByNameCacheRealm = null;
 
-  function ensureResourceKindByName(realmId) {
-    if (resourceKindByNameCache && resourceKindByNameCacheRealm === realmId) {
-      return Promise.resolve(resourceKindByNameCache);
-    }
-    return fetchResourceNames(realmId).then((namesByKind) => {
+  function ensureResourceKindByName(realmId, language) {
+    return fetchResources(realmId, language).then((resources) => {
       const byName = {};
-      Object.keys(namesByKind).forEach((kind) => {
-        byName[namesByKind[kind].trim().toLowerCase()] = parseInt(kind, 10);
+      resources.forEach((r) => {
+        byName[r.name.trim().toLowerCase()] = r.id;
       });
-      resourceKindByNameCache = byName;
-      resourceKindByNameCacheRealm = realmId;
       return byName;
     });
   }
@@ -3178,8 +3046,8 @@
     if (!match) return null;
     return {
       resourceName: match[1].trim(),
-      quality: parseInt(match[2], 10),
-      unitPrice: parseGameNumber(match[3]),
+      quality: parseInt(match[3], 10),
+      unitPrice: parseGameNumber(match[4], match[2].toLowerCase() === 'quality' ? 'en' : 'fr'),
     };
   }
 
@@ -3251,7 +3119,7 @@
           const diffPct = ((parsed.unitPrice - vwap) / vwap) * 100;
           if (Math.abs(diffPct) < VWAP_BADGE_THRESHOLD_PCT) return;
           const badge = document.createElement('a');
-          badge.href = `https://simcotools.com/fr/market/${realmId}/${resourceId}`;
+          badge.href = simcotoolsMarketUrl(realmId, resourceId);
           badge.target = '_blank';
           badge.rel = 'noopener noreferrer';
           badge.className = `kc-vwap-badge ${diffPct < 0 ? 'kc-vwap-cheap' : 'kc-vwap-expensive'}`;
@@ -3305,7 +3173,9 @@
     if (!location.pathname.includes('/warehouse/incoming-contracts/')) return;
     if (currentRealmId == null) return; // pas encore prêt : on retentera au prochain cycle
     if (!canRetry('resource-names')) return;
-    ensureResourceKindByName(currentRealmId)
+    if (!document.querySelector(CONTRACT_ROW_SELECTOR)) return;
+    const language = document.querySelector('div[aria-label^="Contrat entrant"]') ? 'fr' : 'en';
+    ensureResourceKindByName(currentRealmId, language)
       .then((byName) => {
         noteSuccess('resource-names');
         applyContractVwapBadges(byName);
@@ -3314,6 +3184,167 @@
         noteFailure('resource-names');
         console.error('[FoxTool] Échec du chargement des noms de ressources :', err);
       });
+  }
+
+  // --- Ressources suivies : favoris, seuils de prix, événements ---
+  const WATCH_KEY = 'kc_watch_v1';
+  const TICKER_POLL_MS = 5 * 60 * 1000;
+  const SLOW_POLL_MS = 30 * 60 * 1000;
+  const PRICE_REARM_RATIO = 0.01; // un prix qui oscille autour du seuil n'alerte pas en boucle
+
+  // { "<royaume>": { "<ressource>": { below, above, firedBelow, firedAbove, seenEvent } } }
+  function sanitizeWatch(raw) {
+    const clean = {};
+    if (!raw || typeof raw !== 'object') return clean;
+    const price = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+    Object.keys(raw).forEach((realm) => {
+      if (!/^\d+$/.test(realm) || !raw[realm] || typeof raw[realm] !== 'object') return;
+      clean[realm] = {};
+      Object.keys(raw[realm]).forEach((kind) => {
+        const item = raw[realm][kind];
+        if (!/^\d+$/.test(kind) || !item || typeof item !== 'object') return;
+        clean[realm][kind] = {
+          below: price(item.below),
+          above: price(item.above),
+          firedBelow: item.firedBelow === true,
+          firedAbove: item.firedAbove === true,
+          seenEvent: typeof item.seenEvent === 'string' ? item.seenEvent : null,
+        };
+      });
+    });
+    return clean;
+  }
+
+  // Toujours relu depuis le stockage : un autre onglet a pu le modifier.
+  function loadWatch() {
+    return sanitizeWatch(parseJson(readDurable(WATCH_KEY), {}));
+  }
+
+  function getWatched(realmId) {
+    return loadWatch()[realmId] || {};
+  }
+
+  function updateWatched(realmId, update) {
+    const watch = loadWatch();
+    watch[realmId] = watch[realmId] || {};
+    update(watch[realmId]);
+    writeDurable(WATCH_KEY, JSON.stringify(watch));
+  }
+
+  const NEW_WATCH_ITEM = { below: null, above: null, firedBelow: false, firedAbove: false, seenEvent: null };
+
+  function toggleFavorite(kind) {
+    updateWatched(currentRealmId, (items) => {
+      if (items[kind]) delete items[kind];
+      else items[kind] = { ...NEW_WATCH_ITEM };
+    });
+  }
+
+  function setPriceThresholds(kind, below, above) {
+    updateWatched(currentRealmId, (items) => {
+      items[kind] = { ...NEW_WATCH_ITEM, ...items[kind], below, above, firedBelow: false, firedAbove: false };
+    });
+  }
+
+  function checkPriceThresholds(ticker, names) {
+    const alerts = [];
+    updateWatched(currentRealmId, (items) => {
+      ticker.forEach(({ kind, price }) => {
+        const item = items[kind];
+        if (!item || !(price > 0)) return;
+        const name = names[kind] || `#${kind}`;
+        const shown = `$${formatTickerPrice(price)}`;
+        if (item.below != null) {
+          if (price <= item.below && !item.firedBelow) {
+            item.firedBelow = true;
+            alerts.push([t('watch.alertBelow', { name, price: shown, limit: `$${formatTickerPrice(item.below)}` }), `kc-price-${kind}-below`]);
+          } else if (price > item.below * (1 + PRICE_REARM_RATIO)) item.firedBelow = false;
+        }
+        if (item.above != null) {
+          if (price >= item.above && !item.firedAbove) {
+            item.firedAbove = true;
+            alerts.push([t('watch.alertAbove', { name, price: shown, limit: `$${formatTickerPrice(item.above)}` }), `kc-price-${kind}-above`]);
+          } else if (price < item.above * (1 - PRICE_REARM_RATIO)) item.firedAbove = false;
+        }
+      });
+    });
+    alerts.forEach(([body, tag]) => announce(body, tag));
+  }
+
+  function checkWatchedEvents(events, names) {
+    const alerts = [];
+    const now = Date.now();
+    updateWatched(currentRealmId, (items) => {
+      Object.keys(items).forEach((kind) => {
+        const event = events.find((e) => String(e.kind) === kind && new Date(e.until).getTime() > now);
+        const signature = event ? String(event.since) : '';
+        // Première vérification après l'ajout du favori : on note l'existant sans alerter.
+        if (event && items[kind].seenEvent != null && items[kind].seenEvent !== signature) {
+          const modifier = `${event.speedModifier > 0 ? '+' : ''}${event.speedModifier}`;
+          alerts.push([
+            t('watch.alertEvent', { name: names[kind] || `#${kind}`, modifier, until: formatShortDate(event.until) }),
+            `kc-event-${kind}`,
+          ]);
+        }
+        items[kind].seenEvent = signature;
+      });
+    });
+    alerts.forEach(([body, tag]) => announce(body, tag));
+  }
+
+  const PHASE_KEY = 'kc_phase_v1';
+
+  function loadPhase(realmId) {
+    const phase = parseJson(readDurable(PHASE_KEY), {})[realmId];
+    return typeof phase === 'string' ? phase : null;
+  }
+
+  function phaseLabel(phase) {
+    return getPhaseLabels()[phase.toLowerCase()] || phase;
+  }
+
+  function rememberPhase(realmId, phase) {
+    if (!phase) return;
+    const previous = loadPhase(realmId);
+    if (previous !== phase) {
+      writeDurable(PHASE_KEY, JSON.stringify({ ...parseJson(readDurable(PHASE_KEY), {}), [realmId]: phase }));
+      if (previous && loadSettings().notifyPhase) {
+        announce(t('phase.changed', { from: phaseLabel(previous), to: phaseLabel(phase) }), 'kc-phase');
+      }
+    }
+    renderMenuPhase();
+  }
+
+  function renderMenuPhase() {
+    const el = document.getElementById('kc-menu-phase');
+    if (!el) return;
+    const phase = currentRealmId == null ? null : loadPhase(currentRealmId);
+    el.textContent = phase ? phaseLabel(phase) : '';
+    el.className = phase ? `kc-phase-badge ${PHASE_CLASSES[phase.toLowerCase()] || 'kc-phase-normal'}` : '';
+    el.title = phase ? t('phase.tooltip') : '';
+  }
+
+  // Une fois par minute : ne demande que ce qui est utile, et rarement.
+  function pollMarketWatch() {
+    if (currentRealmId == null) return;
+    const realmId = currentRealmId;
+    const items = Object.values(getWatched(realmId));
+    const fail = (what) => (err) => console.error(`[FoxTool] Échec du suivi (${what}) :`, err);
+    if (items.some((i) => i.below != null || i.above != null) && claimPoll(`ticker:${realmId}`, TICKER_POLL_MS)) {
+      Promise.all([fetchMarketTicker(realmId), fetchResourceNames(realmId)])
+        .then(([ticker, names]) => checkPriceThresholds(ticker, names))
+        .catch(fail('prix'));
+    }
+    if (items.length > 0 && loadSettings().notifyEvents && claimPoll(`events:${realmId}`, SLOW_POLL_MS)) {
+      Promise.all([fetchMarketEvents(realmId), fetchResourceNames(realmId)])
+        .then(([events, names]) => checkWatchedEvents(events, names))
+        .catch(fail('événements'));
+    }
+    if (claimPoll(`phase:${realmId}`, SLOW_POLL_MS)) {
+      fetchRealmPhase(realmId)
+        .then((phase) => rememberPhase(realmId, phase))
+        .catch(fail('phase'));
+    } else renderMenuPhase();
   }
 
   // --- Prix du marché (API native market-ticker + noms via SimcoTools) ---
@@ -3327,7 +3358,7 @@
     return price.toLocaleString(localeTag(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
   }
 
-  const pricesState = { items: [], search: '', sort: 'name_asc' };
+  const pricesState = { items: [], search: '', sort: 'name_asc', editing: null };
 
   function renderPricesList() {
     const body = document.getElementById('kc-prices-body');
@@ -3341,18 +3372,22 @@
       price_desc: (a, b) => b.price - a.price,
       price_asc: (a, b) => a.price - b.price,
     };
-    items = items.slice().sort(sorters[pricesState.sort] || sorters.name_asc);
+    const watched = getWatched(currentRealmId);
+    const sorter = sorters[pricesState.sort] || sorters.name_asc;
+    items = items.slice().sort((a, b) => !!watched[b.kind] - !!watched[a.kind] || sorter(a, b)); // favoris en tête
 
     if (items.length === 0) {
-      body.innerHTML = `<p id="kc-prices-empty">${t('prices.noMatch')}</p>`;
+      body.innerHTML = `<p id="kc-prices-empty" class="kc-empty">${t('prices.noMatch')}</p>`;
       return;
     }
     body.innerHTML = `
       <table class="kc-prices-table">
         <thead>
           <tr>
+            <th></th>
             <th>${t('prices.colResource')}</th>
             <th>${t('prices.colPrice')}</th>
+            <th></th>
             <th></th>
           </tr>
         </thead>
@@ -3360,15 +3395,26 @@
           ${items
             .map((it) => {
               const realmId = currentRealmId == null ? 0 : currentRealmId;
-              const url = `https://simcotools.com/fr/market/${realmId}/${it.kind}`;
+              const url = simcotoolsMarketUrl(realmId, it.kind);
+              const watch = watched[it.kind];
+              const hasAlert = !!watch && (watch.below != null || watch.above != null);
               return `
                 <tr>
+                  <td class="kc-price-star">
+                    <button type="button" class="kc-icon-btn ${watch ? 'kc-on' : ''}" data-star="${it.kind}" aria-pressed="${!!watch}" title="${t('watch.favorite')}" aria-label="${t('watch.favorite')}">${watch ? '★' : '☆'}</button>
+                  </td>
                   <td class="kc-price-resource">
                     <a href="${url}" target="_blank" rel="noopener noreferrer">${escapeHtml(it.name)}</a>
                   </td>
-                  <td class="kc-price-value">$${formatTickerPrice(it.price)}</td>
+                  <td class="kc-price-value">
+                    <button type="button" class="kc-link-btn" data-price="${it.price}" title="${t('calc.sendTitle')}">$${formatTickerPrice(it.price)}</button>
+                  </td>
                   <td class="kc-price-trend ${it.isUp ? 'kc-positive' : 'kc-negative'}">${it.isUp ? '↗' : '↘'}</td>
+                  <td class="kc-price-star">
+                    <button type="button" class="kc-icon-btn ${hasAlert ? 'kc-on' : ''}" data-alert="${it.kind}" title="${t('watch.setAlert')}" aria-label="${t('watch.setAlert')}">🔔</button>
+                  </td>
                 </tr>
+                ${pricesState.editing === it.kind ? renderAlertEditor(it.kind, watch) : ''}
               `;
             })
             .join('')}
@@ -3377,14 +3423,58 @@
     `;
   }
 
+  function renderAlertEditor(kind, watch) {
+    const value = (n) => (n == null ? '' : String(n).replace('.', currentLanguage === 'fr' ? ',' : '.'));
+    return `
+      <tr class="kc-alert-editor">
+        <td colspan="5">
+          <label>${t('watch.below')} <input type="text" inputmode="decimal" class="kc-field" id="kc-alert-below" value="${value(watch && watch.below)}" /></label>
+          <label>${t('watch.above')} <input type="text" inputmode="decimal" class="kc-field" id="kc-alert-above" value="${value(watch && watch.above)}" /></label>
+          <button type="button" class="kc-btn" data-save-alert="${kind}">${t('common.save')}</button>
+        </td>
+      </tr>
+    `;
+  }
+
+  // Champ de saisie → nombre positif, ou null s'il est vide ou illisible.
+  function parsePositive(text) {
+    const n = parseGameNumber(text);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  function onPricesClick(e) {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.price) {
+      sendToCalc(parseFloat(btn.dataset.price));
+      return;
+    }
+    if (btn.dataset.star) {
+      toggleFavorite(btn.dataset.star);
+    } else if (btn.dataset.alert) {
+      const kind = parseInt(btn.dataset.alert, 10);
+      pricesState.editing = pricesState.editing === kind ? null : kind;
+    } else if (btn.dataset.saveAlert) {
+      const below = parsePositive(document.getElementById('kc-alert-below').value);
+      const above = parsePositive(document.getElementById('kc-alert-above').value);
+      setPriceThresholds(btn.dataset.saveAlert, below, above);
+      pricesState.editing = null;
+      if (below != null || above != null) askNotificationPermission();
+    } else return;
+    const scrollTop = document.getElementById('kc-prices-panel').scrollTop;
+    renderPricesList();
+    document.getElementById('kc-prices-panel').scrollTop = scrollTop;
+    document.getElementById('kc-alert-below')?.focus();
+  }
+
   let pricesRefreshInFlight = false;
 
   function refreshMarketPrices() {
     if (pricesRefreshInFlight) return Promise.resolve(); // un rafraîchissement est déjà en cours, on ignore ce nouveau clic
     const body = document.getElementById('kc-prices-body');
-    if (body) body.innerHTML = `<p id="kc-prices-empty">${t('common.loading')}</p>`;
+    if (body) body.innerHTML = `<p id="kc-prices-empty" class="kc-empty">${t('common.loading')}</p>`;
     if (currentRealmId == null) {
-      if (body) body.innerHTML = `<p id="kc-prices-empty">${t('common.waitingGameData')}</p>`;
+      if (body) body.innerHTML = `<p id="kc-prices-empty" class="kc-empty">${t('common.waitingGameData')}</p>`;
       return Promise.resolve();
     }
     pricesRefreshInFlight = true;
@@ -3400,7 +3490,7 @@
       })
       .catch((err) => {
         console.error('[FoxTool] Échec du chargement des prix du marché :', err);
-        if (body) body.innerHTML = `<p id="kc-prices-empty">${t('common.loadFailed')}</p>`;
+        if (body) body.innerHTML = `<p id="kc-prices-empty" class="kc-empty">${t('common.loadFailed')}</p>`;
       })
       .finally(() => {
         pricesRefreshInFlight = false;
@@ -3408,15 +3498,13 @@
   }
 
   function createPricesPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-prices-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-prices-panel');
     panel.innerHTML = `
-      <span id="kc-prices-status">FoxTool — ${t('prices.title')}</span>
+      <span id="kc-prices-status" class="kc-panel-title">FoxTool — ${t('prices.title')}</span>
       <p id="kc-prices-hint">${t('prices.hint')}</p>
-      <div id="kc-prices-controls">
-        <input type="text" id="kc-prices-search" placeholder="${t('prices.searchPlaceholder')}" />
-        <select id="kc-prices-sort">
+      <div id="kc-prices-controls" class="kc-panel-controls">
+        <input type="text" id="kc-prices-search" class="kc-field" placeholder="${t('prices.searchPlaceholder')}" />
+        <select id="kc-prices-sort" class="kc-field">
           <option value="name_asc">${t('prices.sortNameAsc')}</option>
           <option value="name_desc">${t('prices.sortNameDesc')}</option>
           <option value="price_desc">${t('prices.sortPriceDesc')}</option>
@@ -3424,15 +3512,18 @@
         </select>
       </div>
       <div id="kc-prices-body">
-        <p id="kc-prices-empty">${t('prices.openToLoad')}</p>
+        <p id="kc-prices-empty" class="kc-empty">${t('prices.openToLoad')}</p>
       </div>
-      <div id="kc-prices-footer">
-        <button id="kc-prices-refresh" type="button">${t('common.refresh')}</button>
-        <button id="kc-prices-close" type="button">${t('common.close')}</button>
+      <div id="kc-prices-footer" class="kc-panel-footer">
+        <button id="kc-prices-refresh" type="button" class="kc-btn">${t('common.refresh')}</button>
+        <button id="kc-prices-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
 
+    panel.querySelector('#kc-prices-body').addEventListener('click', onPricesClick);
+    panel.querySelector('#kc-prices-search').value = pricesState.search;
+    panel.querySelector('#kc-prices-sort').value = pricesState.sort;
     panel.querySelector('#kc-prices-search').addEventListener('input', (e) => {
       pricesState.search = e.target.value;
       renderPricesList();
@@ -3442,7 +3533,241 @@
       renderPricesList();
     });
     panel.querySelector('#kc-prices-refresh').addEventListener('click', () => refreshMarketPrices());
-    panel.querySelector('#kc-prices-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-prices-close').addEventListener('click', dismissPanels);
+  }
+
+  // --- Marge de vente : Bourse ou contrat ---
+  //
+  // Règles du jeu : la Bourse prélève des frais sur la vente et consomme le
+  // transport entier ; un contrat n'a pas de frais et demande moitié moins de
+  // transport. Le taux de frais peut changer : il reste modifiable.
+  const marginState = { resources: [], ticker: {}, kind: null, stock: null, token: 0 };
+
+  function computeMargin({ cost, quantity, price, contractPrice, feePct, transportUnits, transportPrice }) {
+    const transport = transportUnits * transportPrice;
+    const net = (revenue, expenses) => {
+      const perUnit = revenue - expenses - cost;
+      return { perUnit, total: perUnit * quantity, pct: cost > 0 ? (perUnit / cost) * 100 : null };
+    };
+    return {
+      exchange: net(price * (1 - feePct / 100), transport),
+      contract: net(contractPrice, transport / 2),
+      breakEven: (cost + transport) / (1 - feePct / 100),
+      breakEvenContract: cost + transport / 2,
+    };
+  }
+
+  // Fiche produit de l'entrepôt : tout est lu dans le texte affiché
+  // (« 46 502 unités », « $162,424 Coût d'approvisionnement », puis une ligne
+  // par qualité). Ce qui n'est pas trouvé reste à saisir à la main.
+  function readWarehousePage() {
+    if (!/\/warehouse\/[^/]+\/?$/.test(location.pathname) || /incoming-contracts/.test(location.pathname)) return null;
+    const page = document.getElementById('page') || document.getElementById('root');
+    if (!page) return null;
+    const text = page.innerText ?? page.textContent;
+    const language = /co[uû]t d.approvisionnement/i.test(text) ? 'fr' : gameLanguage();
+    const number = (match) => (match ? parseGameNumber(match[1], language) : null);
+    const cost = number(text.match(/\$\s*(\d[\d\s.,]*?)\s*(?:co[uû]t d.approvisionnement|sourcing cost|cost of sourcing)/i));
+    const quantity = number(text.match(/(\d[\d\s.,]*?)\s*(?:unités|units)/i));
+    if (cost == null && quantity == null) return null;
+    const qualities = {};
+    // « 28 690  10 ★  $159,446 (100,00%) » : quantité, qualité, coût
+    for (const m of text.matchAll(/(?:^|\n)\s*(\d(?:[\d.,]|[^\S\n])*?)\s+(\d{1,2})\s*★?\s*\$\s*(\d[\d\s.,]*?)\s*\(\s*\d/g)) {
+      qualities[parseInt(m[2], 10)] = { quantity: parseGameNumber(m[1], language), cost: parseGameNumber(m[3], language) };
+    }
+    const lines = new Set(text.split('\n').map((line) => line.trim().toLowerCase()));
+    return { cost, quantity, qualities, lines, language };
+  }
+
+  const MARGIN_FIELDS = ['cost', 'quantity', 'price', 'contract', 'fee', 'transport', 'transport-price'];
+  const marginField = (name) => document.getElementById(`kc-margin-${name}`);
+
+  function setMarginField(name, value) {
+    const field = marginField(name);
+    if (!field) return;
+    const text = value == null || !Number.isFinite(value) ? '' : String(Number(value.toFixed(3)));
+    field.value = currentLanguage === 'fr' ? text.replace('.', ',') : text;
+  }
+
+  function readMarginField(name) {
+    const value = parseGameNumber(marginField(name).value);
+    return Number.isFinite(value) && value >= 0 ? value : 0;
+  }
+
+  function renderMarginResult() {
+    const result = document.getElementById('kc-margin-result');
+    if (!result) return;
+    const price = readMarginField('price');
+    if (!price || !readMarginField('cost')) {
+      result.innerHTML = `<p class="kc-options-hint">${t('margin.fillIn')}</p>`;
+      return;
+    }
+    const feePct = Math.min(50, readMarginField('fee'));
+    const margin = computeMargin({
+      cost: readMarginField('cost'),
+      quantity: readMarginField('quantity') || 1,
+      price,
+      contractPrice: marginField('contract').value.trim() ? readMarginField('contract') : price,
+      feePct,
+      transportUnits: readMarginField('transport'),
+      transportPrice: readMarginField('transport-price'),
+    });
+    const money = (n, digits) =>
+      `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString(localeTag(), { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+    const best = margin.exchange.perUnit >= margin.contract.perUnit ? 'exchange' : 'contract';
+    const row = (key, m) => `
+      <tr class="${best === key ? 'kc-best' : ''}">
+        <td>${t(`margin.${key}`)}</td>
+        <td class="${m.perUnit >= 0 ? 'kc-positive' : 'kc-negative'}">${money(m.perUnit, 3)}</td>
+        <td class="${m.perUnit >= 0 ? 'kc-positive' : 'kc-negative'}">${m.pct == null ? '—' : `${m.pct.toLocaleString(localeTag(), { maximumFractionDigits: 1 })} %`}</td>
+        <td class="${m.perUnit >= 0 ? 'kc-positive' : 'kc-negative'}">${money(m.total, 0)}</td>
+      </tr>
+    `;
+    result.innerHTML = `
+      <table class="kc-prices-table">
+        <thead><tr><th></th><th>${t('margin.perUnit')}</th><th>%</th><th>${t('margin.total')}</th></tr></thead>
+        <tbody>${row('exchange', margin.exchange)}${row('contract', margin.contract)}</tbody>
+      </table>
+      <p class="kc-options-hint">${t('margin.breakEven', { exchange: money(margin.breakEven, 3), contract: money(margin.breakEvenContract, 3) })}</p>
+    `;
+  }
+
+  // Prix proposé : moyenne du marché (VWAP) pour cette qualité, sinon prix le
+  // plus bas toutes qualités confondues. Le joueur garde la main dessus.
+  function suggestMarginPrice() {
+    const { kind } = marginState;
+    const hint = document.getElementById('kc-margin-price-hint');
+    if (kind == null || !hint) return;
+    const quality = parseInt(marginField('quality').value, 10);
+    const lowest = marginState.ticker[kind];
+    const token = ++marginState.token;
+    fetchVwapMap(currentRealmId, kind)
+      .catch(() => ({}))
+      .then((vwaps) => {
+        if (token !== marginState.token || !document.getElementById('kc-margin-price-hint')) return;
+        const vwap = vwaps[quality];
+        setMarginField('price', vwap ?? lowest ?? null);
+        hint.textContent = t('margin.priceHint', {
+          quality,
+          vwap: vwap ? `$${formatTickerPrice(vwap)}` : '—',
+          lowest: lowest ? `$${formatTickerPrice(lowest)}` : '—',
+        });
+        renderMarginResult();
+      });
+  }
+
+  function applyMarginStock() {
+    const { stock } = marginState;
+    if (!stock) return;
+    const row = stock.qualities[parseInt(marginField('quality').value, 10)];
+    setMarginField('cost', row ? row.cost : stock.cost);
+    setMarginField('quantity', row ? row.quantity : stock.quantity);
+  }
+
+  function selectMarginResource(kind) {
+    marginState.kind = kind;
+    const resource = marginState.resources.find((r) => r.id === kind);
+    if (resource) setMarginField('transport', resource.transportation);
+    suggestMarginPrice();
+  }
+
+  function refreshMarginPanel() {
+    const status = document.getElementById('kc-margin-page');
+    if (!status) return;
+    if (currentRealmId == null) {
+      status.textContent = t('common.waitingGameData');
+      return;
+    }
+    const realmId = currentRealmId;
+    const stock = readWarehousePage();
+    status.textContent = t('common.loading');
+    Promise.all([fetchResources(realmId), fetchMarketTicker(realmId), stock ? fetchResources(realmId, stock.language) : null])
+      .then(([resources, ticker, pageResources]) => {
+        const select = marginField('resource');
+        if (!select) return;
+        marginState.ticker = Object.fromEntries(ticker.map((it) => [it.kind, it.price]));
+        marginState.resources = resources.filter((r) => marginState.ticker[r.id] != null).sort((a, b) => a.name.localeCompare(b.name));
+        select.innerHTML =
+          `<option value="">${t('margin.choose')}</option>` +
+          marginState.resources.map((r) => `<option value="${Number(r.id)}">${escapeHtml(r.name)}</option>`).join('');
+
+        const transport = resources.find((r) => /^transport$/i.test(r.name));
+        setMarginField('transport-price', transport ? marginState.ticker[transport.id] ?? null : null);
+
+        const onPage = stock && pageResources.find((r) => stock.lines.has(r.name.trim().toLowerCase()));
+        marginState.stock = onPage ? stock : null;
+        if (onPage) {
+          marginState.kind = onPage.id;
+          const [firstQuality] = Object.keys(stock.qualities).sort((a, b) => stock.qualities[b].quantity - stock.qualities[a].quantity);
+          marginField('quality').value = firstQuality ?? '0';
+          applyMarginStock();
+        }
+        status.textContent = onPage ? t('margin.pageRead') : t('margin.pageHint');
+        if (marginState.kind != null) {
+          select.value = String(marginState.kind);
+          selectMarginResource(marginState.kind);
+        }
+        renderMarginResult();
+      })
+      .catch((err) => {
+        console.error('[FoxTool] Échec du chargement du calculateur de marge :', err);
+        if (document.getElementById('kc-margin-page')) status.textContent = t('common.loadFailed');
+      });
+  }
+
+  function createMarginPanel() {
+    const panel = newPanel('kc-margin-panel');
+    const input = (name) => `
+      <label class="kc-margin-row">
+        <span>${t(`margin.field.${name}`)}</span>
+        <input type="text" inputmode="decimal" id="kc-margin-${name}" class="kc-field" autocomplete="off" />
+      </label>
+    `;
+    panel.innerHTML = `
+      <span id="kc-margin-status" class="kc-panel-title">FoxTool — ${t('margin.title')}</span>
+      <div id="kc-margin-body">
+        <p id="kc-margin-page" class="kc-options-hint" role="status"></p>
+        <label class="kc-margin-row">
+          <span>${t('margin.field.resource')}</span>
+          <select id="kc-margin-resource" class="kc-field"></select>
+        </label>
+        <label class="kc-margin-row">
+          <span>${t('margin.field.quality')}</span>
+          <select id="kc-margin-quality" class="kc-field">
+            ${Array.from({ length: 13 }, (_, q) => `<option value="${q}">Q${q}</option>`).join('')}
+          </select>
+        </label>
+        ${input('cost')}${input('quantity')}${input('price')}
+        <p id="kc-margin-price-hint" class="kc-options-hint"></p>
+        ${MARGIN_FIELDS.slice(3).map(input).join('')}
+        <div id="kc-margin-result" role="status"></div>
+      </div>
+      <div id="kc-margin-footer" class="kc-panel-footer">
+        <button id="kc-margin-refresh" type="button" class="kc-btn">${t('common.refresh')}</button>
+        <button id="kc-margin-close" type="button" class="kc-btn">${t('common.close')}</button>
+      </div>
+    `;
+    document.body.appendChild(panel);
+    marginField('contract').placeholder = t('margin.samePrice');
+    setMarginField('fee', loadSettings().marketFeePct);
+
+    marginField('resource').addEventListener('change', (e) => {
+      marginState.stock = null; // autre produit que celui de la page
+      if (e.target.value) selectMarginResource(parseInt(e.target.value, 10));
+    });
+    marginField('quality').addEventListener('change', () => {
+      applyMarginStock();
+      suggestMarginPrice();
+    });
+    panel.addEventListener('input', (e) => {
+      if (!e.target.matches('input')) return;
+      if (e.target.id === 'kc-margin-price') marginState.token += 1; // une suggestion en route n'écrase pas la saisie
+      if (e.target.id === 'kc-margin-fee') saveSettingsSoon({ marketFeePct: Math.min(50, readMarginField('fee')) });
+      renderMarginResult();
+    });
+    panel.querySelector('#kc-margin-refresh').addEventListener('click', refreshMarginPanel);
+    panel.querySelector('#kc-margin-close').addEventListener('click', dismissPanels);
+    renderMarginResult();
   }
 
   // --- Estimation instantanée basée sur les bâtiments actifs (DOM) ---
@@ -3508,9 +3833,9 @@
     const name = separator > 0 ? label.slice(0, separator).trim() : '';
     const details = separator > 0 ? label.slice(separator + 1) : label;
     let status = null;
-    if (/entretien/i.test(details)) status = 'recreational';
-    else if (/am[ée]lioration/i.test(details)) status = 'construction';
-    else if (/ouvert/i.test(details)) status = 'active';
+    if (/entretien|maintenance/i.test(details)) status = 'recreational';
+    else if (/am[ée]lioration|upgrad|construct/i.test(details)) status = 'construction';
+    else if (/ouvert|\bopen\b/i.test(details)) status = 'active';
     return { name, status, remainingMs: status ? parseRemainingMs(details) : null };
   }
 
@@ -3585,17 +3910,8 @@
   }
 
   function notifyBuildingFinished(building) {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const key = building.status === 'construction' ? 'notif.constructionDone' : 'notif.productionReady';
-    try {
-      new Notification('FoxTool', {
-        body: t(key, { name: building.name }),
-        icon: 'https://www.simcompanies.com/favicon.ico',
-        tag: `kc-building-${building.id || building.name}`,
-      });
-    } catch (err) {
-      // Notification bloquée ou indisponible dans ce contexte : on l'ignore silencieusement
-    }
+    announce(t(key, { name: building.name }), `kc-building-${building.id || building.name}`);
   }
 
   // buildings vaut null quand la carte n'est pas affichée.
@@ -3638,6 +3954,109 @@
       }
     });
     saveBuildingNotifyState(state);
+  }
+
+  // --- Prochain bâtiment libre ---
+  //
+  // On retient l'heure de fin de chaque bâtiment vu sur la carte : le compteur
+  // continue donc sur les autres pages, sans rien demander au jeu.
+  const TRACKED_KEY = 'kc_tracked_buildings_v1';
+  const TRACKED_READY_MAX_MS = 12 * 60 * 60 * 1000;
+  const NEXT_POS_KEY = 'kc_next_pos_v1';
+  const TITLE_PREFIX_REGEX = /^⏱ [^|]* \| /;
+
+  function loadTracked() {
+    const tracked = parseJson(readLocal(TRACKED_KEY), {})[currentRealmId];
+    return Array.isArray(tracked) ? tracked : [];
+  }
+
+  function trackBuildings(overview) {
+    if (currentRealmId == null) return;
+    const now = Date.now();
+    const seen = new Set(overview.map((b) => b.id));
+    const running = overview
+      .filter((b) => b.id && b.status !== 'recreational' && b.remainingMs != null)
+      .map((b) => ({ id: b.id, name: b.name, finishAt: now + b.remainingMs }));
+    // Terminé et pas encore relancé : il n'a plus de minuterie, mais reste « prêt »
+    const ready = loadTracked().filter((b) => !seen.has(b.id) && b.finishAt <= now && now - b.finishAt < TRACKED_READY_MAX_MS);
+    const all = parseJson(readLocal(TRACKED_KEY), {});
+    all[currentRealmId] = [...running, ...ready];
+    writeLocal(TRACKED_KEY, JSON.stringify(all));
+  }
+
+  // « 12m », ou null si rien n'est suivi. ready = bâtiments déjà terminés.
+  function nextBuilding() {
+    const now = Date.now();
+    const tracked = loadTracked().filter((b) => now - b.finishAt < TRACKED_READY_MAX_MS);
+    const next = tracked.filter((b) => b.finishAt > now).sort((a, b) => a.finishAt - b.finishAt)[0] || null;
+    const ready = tracked.filter((b) => b.finishAt <= now);
+    if (!next && ready.length === 0) return null;
+    return { next, ready, wait: next ? formatMinutes(Math.max(1, Math.ceil((next.finishAt - now) / 60000))) : '' };
+  }
+
+  function renderNextBuilding() {
+    const mode = loadSettings().nextBuildingDisplay;
+    const info = currentRealmId == null ? null : nextBuilding();
+    const readyText = info && info.ready.length > 0 ? t(info.ready.length > 1 ? 'next.readyMany' : 'next.readyOne', { count: info.ready.length, name: info.ready[0].name }) : '';
+    const waitText = info && info.next ? `${info.next.name} ${info.wait}` : '';
+
+    const baseTitle = document.title.replace(TITLE_PREFIX_REGEX, '');
+    const titleText = info && (mode === 'title' || mode === 'both') ? info.wait || t('next.ready') : '';
+    const title = titleText ? `⏱ ${titleText} | ${baseTitle}` : baseTitle;
+    if (title !== document.title) document.title = title;
+
+    const showPill = !!info && (mode === 'pill' || mode === 'both');
+    let pill = document.getElementById('kc-next');
+    if (!showPill) {
+      pill?.remove();
+      return;
+    }
+    if (!pill) pill = createNextPill();
+    pill.textContent = [readyText && `✓ ${readyText}`, waitText && `⏱ ${waitText}`].filter(Boolean).join('  ·  ');
+    pill.classList.toggle('kc-ready', !!readyText);
+  }
+
+  function createNextPill() {
+    const pill = document.createElement('button');
+    pill.id = 'kc-next';
+    pill.type = 'button';
+    pill.title = t('next.tooltip');
+    document.body.appendChild(pill);
+    const place = (x, y) => {
+      pill.style.left = `${Math.min(Math.max(0, x), Math.max(0, window.innerWidth - pill.offsetWidth))}px`;
+      pill.style.top = `${Math.min(Math.max(0, y), Math.max(0, window.innerHeight - 30))}px`;
+      pill.style.right = 'auto';
+    };
+    const saved = parseJson(readDurable(NEXT_POS_KEY), null);
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) place(saved.x, saved.y);
+
+    // Glisser déplace, simple clic ouvre le panneau Bâtiments
+    let drag = null;
+    let moved = false;
+    pill.addEventListener('pointerdown', (e) => {
+      const rect = pill.getBoundingClientRect();
+      drag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, x: e.clientX, y: e.clientY };
+      moved = false;
+      if (pill.setPointerCapture) pill.setPointerCapture(e.pointerId);
+    });
+    pill.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      if (!moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      moved = true;
+      place(e.clientX - drag.dx, e.clientY - drag.dy);
+    });
+    const end = () => {
+      if (drag && moved) writeDurable(NEXT_POS_KEY, JSON.stringify({ x: parseFloat(pill.style.left), y: parseFloat(pill.style.top) }));
+      drag = null;
+    };
+    pill.addEventListener('pointerup', end);
+    pill.addEventListener('pointercancel', end);
+    pill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (moved) return;
+      if (openPanel('kc-buildings-panel')) refreshBuildingsPanel();
+    });
+    return pill;
   }
 
   const LAST_INSTANT_ESTIMATE_KEY = 'kc_last_instant_estimate_v1';
@@ -3686,6 +4105,9 @@
   // attendaient cette information se chargent tout seuls.
   function onRealmKnown() {
     const isOpen = (id) => document.getElementById(id)?.classList.contains('kc-open');
+    pollMapOverview(); // le compteur de bâtiments est propre à chaque royaume
+    pollMarketWatch();
+    if (isOpen('kc-margin-panel')) refreshMarginPanel();
     if (isOpen('kc-events-panel')) refreshMarketEvents();
     if (isOpen('kc-prices-panel')) refreshMarketPrices();
     if (isOpen('kc-realmstats-panel')) refreshRealmStats();
@@ -3813,11 +4235,9 @@
   }
 
   function createXpPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-xp-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-xp-panel');
     panel.innerHTML = `
-      <span id="kc-xp-status">FoxTool — ${t('xp.title')}</span>
+      <span id="kc-xp-status" class="kc-panel-title">FoxTool — ${t('xp.title')}</span>
       <div id="kc-xp-body">
         <p id="kc-xp-level">${t('xp.levelPlaceholder')}</p>
         <div id="kc-xp-track"><div id="kc-xp-fill"></div></div>
@@ -3831,15 +4251,16 @@
         </div>
         <div id="kc-xp-recreational"></div>
       </div>
-      <div id="kc-xp-footer">
-        <button id="kc-xp-refresh" type="button">${t('common.refresh')}</button>
-        <button id="kc-xp-close" type="button">${t('common.close')}</button>
+      <div id="kc-xp-footer" class="kc-panel-footer">
+        <button id="kc-xp-refresh" type="button" class="kc-btn">${t('common.refresh')}</button>
+        <button id="kc-xp-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
 
     panel.querySelector('#kc-xp-refresh').addEventListener('click', () => refreshXpData());
-    panel.querySelector('#kc-xp-close').addEventListener('click', () => closeAllPanels());
+    renderXpSparkline(loadXpSamples());
+    panel.querySelector('#kc-xp-close').addEventListener('click', dismissPanels);
   }
 
   // --- Mini-dashboard des bâtiments de la carte ---
@@ -3851,15 +4272,7 @@
 
   function formatBuildingRemaining(ms) {
     if (ms == null) return t('buildings.noTimer');
-    const totalMinutes = Math.round(ms / 60000);
-    const days = Math.floor(totalMinutes / 1440);
-    const hrs = Math.floor((totalMinutes % 1440) / 60);
-    const mins = totalMinutes % 60;
-    const parts = [];
-    if (days > 0) parts.push(`${days}j`);
-    if (days > 0 || hrs > 0) parts.push(`${hrs}h`);
-    parts.push(`${mins}m`);
-    return t('buildings.remaining', { duration: parts.join(' ') });
+    return t('buildings.remaining', { duration: formatMinutes(Math.round(ms / 60000)) });
   }
 
   const BUILDING_STATUS_LABELS_KEY = {
@@ -3877,7 +4290,7 @@
     const list = document.getElementById('kc-buildings-list');
     if (!list) return;
     if (buildingsState.buildings.length === 0) {
-      list.innerHTML = `<p id="kc-buildings-empty">${t('buildings.none')}</p>`;
+      list.innerHTML = `<p id="kc-buildings-empty" class="kc-empty">${t('buildings.none')}</p>`;
       return;
     }
     const search = buildingsState.search.trim().toLowerCase();
@@ -3892,7 +4305,7 @@
     items = items.slice().sort(sorters[buildingsState.sort] || sorters.remaining_asc);
 
     if (items.length === 0) {
-      list.innerHTML = `<p id="kc-buildings-empty">${t('buildings.noMatch')}</p>`;
+      list.innerHTML = `<p id="kc-buildings-empty" class="kc-empty">${t('buildings.noMatch')}</p>`;
       return;
     }
     list.innerHTML = items
@@ -3916,7 +4329,7 @@
     const list = document.getElementById('kc-buildings-list');
     if (!overview) {
       buildingsState.buildings = [];
-      if (list) list.innerHTML = `<p id="kc-buildings-empty">${t('buildings.openToLoad')}</p>`;
+      if (list) list.innerHTML = `<p id="kc-buildings-empty" class="kc-empty">${t('buildings.openToLoad')}</p>`;
       return;
     }
     buildingsState.buildings = overview;
@@ -3924,14 +4337,12 @@
   }
 
   function createBuildingsPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-buildings-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-buildings-panel');
     panel.innerHTML = `
-      <span id="kc-buildings-status">FoxTool — ${t('buildings.title')}</span>
-      <div id="kc-buildings-controls">
-        <input type="text" id="kc-buildings-search" placeholder="${t('buildings.searchPlaceholder')}" />
-        <select id="kc-buildings-sort">
+      <span id="kc-buildings-status" class="kc-panel-title">FoxTool — ${t('buildings.title')}</span>
+      <div id="kc-buildings-controls" class="kc-panel-controls">
+        <input type="text" id="kc-buildings-search" class="kc-field" placeholder="${t('buildings.searchPlaceholder')}" />
+        <select id="kc-buildings-sort" class="kc-field">
           <option value="remaining_asc">${t('buildings.sortRemainingAsc')}</option>
           <option value="remaining_desc">${t('buildings.sortRemainingDesc')}</option>
           <option value="name_asc">${t('buildings.sortNameAsc')}</option>
@@ -3939,15 +4350,17 @@
         </select>
       </div>
       <div id="kc-buildings-list">
-        <p id="kc-buildings-empty">${t('buildings.openToLoad')}</p>
+        <p id="kc-buildings-empty" class="kc-empty">${t('buildings.openToLoad')}</p>
       </div>
-      <div id="kc-buildings-footer">
-        <button id="kc-buildings-refresh" type="button">${t('common.refresh')}</button>
-        <button id="kc-buildings-close" type="button">${t('common.close')}</button>
+      <div id="kc-buildings-footer" class="kc-panel-footer">
+        <button id="kc-buildings-refresh" type="button" class="kc-btn">${t('common.refresh')}</button>
+        <button id="kc-buildings-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
 
+    panel.querySelector('#kc-buildings-search').value = buildingsState.search;
+    panel.querySelector('#kc-buildings-sort').value = buildingsState.sort;
     panel.querySelector('#kc-buildings-search').addEventListener('input', (e) => {
       buildingsState.search = e.target.value;
       renderBuildingsList();
@@ -3957,7 +4370,7 @@
       renderBuildingsList();
     });
     panel.querySelector('#kc-buildings-refresh').addEventListener('click', () => refreshBuildingsPanel());
-    panel.querySelector('#kc-buildings-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-buildings-close').addEventListener('click', dismissPanels);
   }
 
   // --- Bloc-notes à onglets ---
@@ -3998,6 +4411,7 @@
           id: tab.id,
           name: String(tab.name || '').slice(0, NOTES_MAX_NAME_LENGTH) || '—',
           text: String(tab.text || '').slice(0, NOTES_MAX_TEXT_LENGTH),
+          reminder: Number.isFinite(tab.reminder) ? tab.reminder : null,
         }));
       if (tabs.length === 0) return null;
       const active = tabs.some((tab) => tab.id === parsed.active) ? parsed.active : tabs[0].id;
@@ -4056,7 +4470,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'kc-notes-tab' + (tab.id === notesState.active ? ' kc-active' : '');
-      btn.textContent = tab.name; // textContent : jamais d'HTML interprété depuis un nom saisi
+      btn.textContent = (tab.reminder ? '⏰ ' : '') + tab.name; // textContent : jamais d'HTML interprété depuis un nom saisi
       btn.dataset.noteId = tab.id;
       btn.addEventListener('click', () => {
         flushNotesSave();
@@ -4079,9 +4493,12 @@
   }
 
   function renderNotesPanel() {
+    flushNotesSave(); // ne jamais écraser une frappe pas encore enregistrée
     renderNotesTabs();
     const area = document.getElementById('kc-notes-text');
     if (area) area.value = getActiveNote().text;
+    const reminder = document.getElementById('kc-notes-reminder');
+    if (reminder) reminder.value = toLocalInputValue(getActiveNote().reminder);
     const del = document.getElementById('kc-notes-delete');
     if (del) del.disabled = notesState.tabs.length <= 1;
   }
@@ -4094,6 +4511,40 @@
       if (area) getActiveNote().text = area.value.slice(0, NOTES_MAX_TEXT_LENGTH);
       saveNotesState();
     }
+  }
+
+  // Horodatage → valeur d'un champ datetime-local, à l'heure du joueur
+  function toLocalInputValue(time) {
+    if (!time) return '';
+    return new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+
+  function setReminder(time) {
+    flushNotesSave();
+    getActiveNote().reminder = time;
+    saveNotesState();
+    renderNotesPanel();
+  }
+
+  // Un rappel échu pendant que le jeu était fermé s'affiche à la réouverture.
+  function checkReminders() {
+    const now = Date.now();
+    const isDue = (tab) => tab.reminder && tab.reminder <= now;
+    if (!notesState.tabs.some(isDue)) return;
+    flushNotesSave();
+    notesState = loadNotesState(); // un autre onglet du jeu l'a peut-être déjà annoncé
+    const due = notesState.tabs.filter(isDue);
+    if (due.length > 0) {
+      const messages = due.map((tab) => {
+        tab.reminder = null;
+        const firstLine = tab.text.trim().split('\n')[0].slice(0, 120);
+        return [`⏰ ${tab.name}${firstLine ? ` : ${firstLine}` : ''}`, `kc-reminder-${tab.id}`];
+      });
+      saveNotesState();
+      messages.forEach(([body, tag]) => announce(body, tag));
+    }
+    if (document.activeElement?.id !== 'kc-notes-text') renderNotesPanel();
+    else renderNotesTabs();
   }
 
   function addNotesTab() {
@@ -4165,14 +4616,17 @@
   }
 
   function createNotesPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-notes-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-notes-panel');
     panel.innerHTML = `
-      <span id="kc-notes-status">FoxTool — ${t('notes.title')}</span>
+      <span id="kc-notes-status" class="kc-panel-title">FoxTool — ${t('notes.title')}</span>
       <div id="kc-notes-tabs"></div>
       <div id="kc-notes-body">
         <textarea id="kc-notes-text" maxlength="${NOTES_MAX_TEXT_LENGTH}" placeholder="${t('notes.placeholder')}" spellcheck="false"></textarea>
+        <div id="kc-notes-reminder-row">
+          <label for="kc-notes-reminder">⏰ ${t('notes.reminder')}</label>
+          <input type="datetime-local" id="kc-notes-reminder" class="kc-field" />
+          <button id="kc-notes-reminder-clear" type="button" class="kc-icon-btn" title="${t('notes.reminderClear')}" aria-label="${t('notes.reminderClear')}">×</button>
+        </div>
         <p class="kc-options-hint">${t('notes.hint')}</p>
         <div id="kc-notes-backup-row">
           <button id="kc-notes-export" type="button" class="kc-options-reset-btn">${t('notes.export')}</button>
@@ -4182,10 +4636,10 @@
           </label>
         </div>
       </div>
-      <div id="kc-notes-footer">
-        <button id="kc-notes-rename" type="button">${t('notes.rename')}</button>
-        <button id="kc-notes-delete" type="button">${t('notes.delete')}</button>
-        <button id="kc-notes-close" type="button">${t('common.close')}</button>
+      <div id="kc-notes-footer" class="kc-panel-footer">
+        <button id="kc-notes-rename" type="button" class="kc-btn">${t('notes.rename')}</button>
+        <button id="kc-notes-delete" type="button" class="kc-btn">${t('notes.delete')}</button>
+        <button id="kc-notes-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
@@ -4195,12 +4649,20 @@
       if (notesSaveTimer) clearTimeout(notesSaveTimer);
       notesSaveTimer = setTimeout(flushNotesSave, NOTES_SAVE_DELAY_MS); // enregistrement différé pendant la frappe
     });
-    // Le jeu écoute des raccourcis clavier : on empêche la frappe dans le
-    // bloc-notes de remonter jusqu'à lui.
-    ['keydown', 'keyup', 'keypress'].forEach((evt) => area.addEventListener(evt, (e) => e.stopPropagation()));
     // Sauvegarde aussi quand on quitte le champ (et à la fermeture : voir pagehide)
     area.addEventListener('blur', flushNotesSave);
 
+    panel.querySelector('#kc-notes-reminder').addEventListener('change', (e) => {
+      const time = new Date(e.target.value).getTime();
+      if (Number.isFinite(time) && time <= Date.now()) {
+        alert(t('notes.reminderPast'));
+        renderNotesPanel();
+        return;
+      }
+      setReminder(Number.isFinite(time) ? time : null);
+      if (Number.isFinite(time)) askNotificationPermission();
+    });
+    panel.querySelector('#kc-notes-reminder-clear').addEventListener('click', () => setReminder(null));
     panel.querySelector('#kc-notes-export').addEventListener('click', exportNotesToFile);
     panel.querySelector('#kc-notes-import').addEventListener('change', (e) => {
       importNotesFromFile(e.target.files && e.target.files[0]);
@@ -4210,7 +4672,7 @@
     panel.querySelector('#kc-notes-delete').addEventListener('click', deleteNotesTab);
     panel.querySelector('#kc-notes-close').addEventListener('click', () => {
       flushNotesSave();
-      closeAllPanels();
+      dismissPanels();
     });
     renderNotesPanel();
   }
@@ -4418,6 +4880,7 @@
 
   function setCalcOpen(open) {
     calcUi.open = open;
+    if (open && !document.getElementById('kc-calc')) createCalcWidget();
     const el = document.getElementById('kc-calc');
     if (el) el.style.display = open ? 'block' : 'none';
     if (open) {
@@ -4425,6 +4888,61 @@
       renderCalc();
     }
     saveCalcUi();
+  }
+
+  // Place un nombre dans la calculatrice, comme si on venait de le taper :
+  // après « 12 × », il devient le second terme.
+  function sendToCalc(value) {
+    if (!Number.isFinite(value)) return;
+    if (calc.error || calc.done) calcReset();
+    calc.cur = calcNumToString(value);
+    calc.awaiting = false;
+    setCalcOpen(true);
+  }
+
+  // Mode « viser » : le prochain clic sur la page récupère le nombre visé au
+  // lieu d'agir sur le jeu. Échap ou un second clic sur ⌖ annule.
+  const PICK_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  let isPicking = false;
+
+  function findNumberAt(el) {
+    let node = el;
+    for (let depth = 0; node && node !== document.body && depth < 4; depth += 1, node = node.parentElement) {
+      const text = (node.innerText ?? node.textContent ?? '').trim();
+      if (text.length > 60) return null; // conteneur trop large : on ne devine pas
+      const match = text.match(/\$\s*(\d[\d\s.,]*)/) || text.match(/(\d[\d\s.,]*)/);
+      if (match) {
+        const isOurs = !!node.closest('[id^="kc-"]');
+        return parseGameNumber(match[1].replace(/[.,\s]+$/, ''), isOurs ? currentLanguage : gameLanguage());
+      }
+    }
+    return null;
+  }
+
+  function onPickEvent(e) {
+    if (e.target instanceof Element && e.target.closest('#kc-calc')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.type !== 'click') return;
+    const value = findNumberAt(e.target);
+    setPicking(false);
+    if (Number.isFinite(value)) sendToCalc(value);
+    else showToastText(t('calc.pick'), [t('calc.pickNone')]);
+  }
+
+  function onPickKey(e) {
+    if (e.key !== 'Escape') return;
+    e.stopImmediatePropagation();
+    setPicking(false);
+  }
+
+  function setPicking(active) {
+    isPicking = active;
+    const method = active ? 'addEventListener' : 'removeEventListener';
+    PICK_EVENTS.forEach((type) => window[method](type, onPickEvent, true));
+    window[method]('keydown', onPickKey, true);
+    document.documentElement.classList.toggle('kc-picking', active);
+    document.getElementById('kc-calc-pick')?.classList.toggle('kc-on', active);
   }
 
   function toggleCalc() {
@@ -4451,6 +4969,7 @@
     el.innerHTML = `
       <div id="kc-calc-header">
         <span id="kc-calc-title">${t('calc.title')}</span>
+        <button id="kc-calc-pick" type="button" class="kc-icon-btn" aria-label="${t('calc.pick')}" title="${t('calc.pick')}">⌖</button>
         <button id="kc-calc-close" type="button" aria-label="${t('calc.close')}" title="${t('calc.close')}">×</button>
       </div>
       <div id="kc-calc-screen">
@@ -4469,7 +4988,11 @@
       const btn = e.target.closest('.kc-calc-key');
       if (btn) calcPress(btn.dataset.key);
     });
-    el.querySelector('#kc-calc-close').addEventListener('click', () => setCalcOpen(false));
+    el.querySelector('#kc-calc-pick').addEventListener('click', () => setPicking(!isPicking));
+    el.querySelector('#kc-calc-close').addEventListener('click', () => {
+      setPicking(false);
+      setCalcOpen(false);
+    });
 
     // Clavier : seulement quand la calculatrice a le focus, sans jamais
     // laisser la frappe remonter jusqu'aux raccourcis du jeu.
@@ -4490,7 +5013,7 @@
     const header = el.querySelector('#kc-calc-header');
     let drag = null;
     header.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('#kc-calc-close')) return;
+      if (e.target.closest('button')) return;
       drag = { dx: e.clientX - (parseFloat(el.style.left) || 0), dy: e.clientY - (parseFloat(el.style.top) || 0), id: e.pointerId };
       if (header.setPointerCapture) header.setPointerCapture(e.pointerId);
       header.classList.add('kc-dragging');
@@ -4534,8 +5057,8 @@
   // la même qualité, et on affiche un badge si l'écart dépasse ±5%.
 
   const VWAP_BADGE_THRESHOLD_PCT = 1;
-  const MARKET_ROW_SELECTOR = 'tr[aria-label*="ordre de march"]';
-  const MARKET_ROW_ARIA_REGEX = /prix\s*\$([\d\s.,]+),\s*quantité\s*([\d\s]+),\s*qualité\s*(\d+)/i;
+  const MARKET_ROW_SELECTOR = 'tr[aria-label*="ordre de march"], tr[aria-label*="arket order"]';
+  const MARKET_ROW_ARIA_REGEX = /(prix|price)\s*\$\s*(\d[\d\s.,]*?),\s*(?:quantité|quantity)\s*\d[\d\s.,]*?,\s*(?:qualité|quality)\s*(\d+)/i;
 
   function getMarketResourceIdFromUrl() {
     const match = location.pathname.match(/\/market\/resource\/(\d+)/);
@@ -4547,7 +5070,7 @@
     const match = label.match(MARKET_ROW_ARIA_REGEX);
     if (!match) return null;
     return {
-      price: parseGameNumber(match[1]),
+      price: parseGameNumber(match[2], match[1].toLowerCase() === 'price' ? 'en' : 'fr'),
       quality: parseInt(match[3], 10),
     };
   }
@@ -4726,23 +5249,25 @@
   // Cache des noms de ressources (id → nom), récupéré une fois via SimcoTools
   // et réutilisé — ce endpoint est simple (id + nom) donc peu de risque du
   // genre de surprises de nommage rencontrées ailleurs.
-  let resourceNamesCache = null;
-  let resourceNamesCacheRealm = null;
+  // Un cache par royaume et par langue : les contrats ont besoin des noms
+  // français affichés par le jeu, les panneaux de la langue de l'outil.
+  const resourcesCache = new Map();
 
-  function fetchResourceNames(realmId) {
-    if (resourceNamesCache && resourceNamesCacheRealm === realmId) {
-      return Promise.resolve(resourceNamesCache);
-    }
-    return gmFetchJson(`https://api.simcotools.com/v1/realms/${realmId}/resources?disable_pagination=true`).then((data) => {
+  function fetchResources(realmId, language = currentLanguage) {
+    const key = `${realmId}:${language}`;
+    if (resourcesCache.has(key)) return Promise.resolve(resourcesCache.get(key));
+    return gmFetchJson(`https://api.simcotools.com/v1/realms/${realmId}/resources?disable_pagination=true`, language).then((data) => {
       const list = Array.isArray(data) ? data : Array.isArray(data.resources) ? data.resources : [];
-      const map = {};
-      list.forEach((r) => {
-        map[r.id] = r.name;
-      });
-      resourceNamesCache = map;
-      resourceNamesCacheRealm = realmId;
-      return map;
+      const resources = list
+        .filter((r) => r && r.name)
+        .map((r) => ({ id: r.id, name: String(r.name), transportation: Number(r.transportation) || 0 }));
+      resourcesCache.set(key, resources);
+      return resources;
     });
+  }
+
+  function fetchResourceNames(realmId, language) {
+    return fetchResources(realmId, language).then((resources) => Object.fromEntries(resources.map((r) => [r.id, r.name])));
   }
 
   function fetchMarketEvents(realmId) {
@@ -4753,7 +5278,7 @@
     if (!isFinite(totalHours) || totalHours < 0) return '—';
     const days = Math.floor(totalHours / 24);
     const hrs = Math.floor(totalHours % 24);
-    return days > 0 ? `${days}j ${hrs}h` : `${hrs}h`;
+    return days > 0 ? `${days}${t('unit.day')} ${hrs}h` : `${hrs}h`;
   }
 
   function formatShortDate(dateStr) {
@@ -4792,7 +5317,7 @@
       .sort((a, b) => new Date(b.since) - new Date(a.since));
 
     if (active.length === 0) {
-      body.innerHTML = `<p id="kc-events-empty">${t('events.none')}</p>`;
+      body.innerHTML = `<p id="kc-events-empty" class="kc-empty">${t('events.none')}</p>`;
       return;
     }
     body.innerHTML = `
@@ -4818,11 +5343,11 @@
     if (eventsRefreshInFlight) return Promise.resolve(); // un rafraîchissement est déjà en cours, on ignore ce nouveau clic
     const panel = document.getElementById('kc-events-panel');
     if (panel) {
-      panel.querySelector('#kc-events-body').innerHTML = `<p id="kc-events-empty">${t('common.loading')}</p>`;
+      panel.querySelector('#kc-events-body').innerHTML = `<p id="kc-events-empty" class="kc-empty">${t('common.loading')}</p>`;
     }
     if (currentRealmId == null) {
       if (panel) {
-        panel.querySelector('#kc-events-body').innerHTML = `<p id="kc-events-empty">${t('common.waitingGameData')}</p>`;
+        panel.querySelector('#kc-events-body').innerHTML = `<p id="kc-events-empty" class="kc-empty">${t('common.waitingGameData')}</p>`;
       }
       return Promise.resolve();
     }
@@ -4836,7 +5361,7 @@
       .catch((err) => {
         console.error('[FoxTool] Échec du chargement des événements marché :', err);
         if (panel) {
-          panel.querySelector('#kc-events-body').innerHTML = `<p id="kc-events-empty">${t('common.loadFailed')}</p>`;
+          panel.querySelector('#kc-events-body').innerHTML = `<p id="kc-events-empty" class="kc-empty">${t('common.loadFailed')}</p>`;
         }
       })
       .finally(() => {
@@ -4845,22 +5370,20 @@
   }
 
   function createEventsPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-events-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-events-panel');
     panel.innerHTML = `
-      <span id="kc-events-status">FoxTool — ${t('events.title')}</span>
+      <span id="kc-events-status" class="kc-panel-title">FoxTool — ${t('events.title')}</span>
       <div id="kc-events-body">
-        <p id="kc-events-empty">${t('events.openToLoad')}</p>
+        <p id="kc-events-empty" class="kc-empty">${t('events.openToLoad')}</p>
       </div>
-      <div id="kc-events-footer">
-        <button id="kc-events-refresh" type="button">${t('common.refresh')}</button>
-        <button id="kc-events-close" type="button">${t('common.close')}</button>
+      <div id="kc-events-footer" class="kc-panel-footer">
+        <button id="kc-events-refresh" type="button" class="kc-btn">${t('common.refresh')}</button>
+        <button id="kc-events-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
     panel.querySelector('#kc-events-refresh').addEventListener('click', () => refreshMarketEvents());
-    panel.querySelector('#kc-events-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-events-close').addEventListener('click', dismissPanels);
   }
 
   // --- Options ---
@@ -4891,13 +5414,145 @@
     { id: 'scrollbar', settingKey: 'chatScrollbarColor', labelKey: 'chatColor.scrollbar' },
   ];
 
+  // --- Thèmes prêts à l'emploi et codes de partage ---
+  const THEMES = [
+    { id: 'fox', page: '#1a1410', bar: '#24180f', surface: '#33241a', own: '#a8560f', text: '#f5e9dc', muted: '#b39b85', accent: '#e8a33d' },
+    { id: 'ocean', page: '#0b1b2b', bar: '#0f2438', surface: '#17344d', own: '#1f6f9c', text: '#e3f1fa', muted: '#8fb0c6', accent: '#4fc3f7' },
+    { id: 'forest', page: '#101a13', bar: '#16241a', surface: '#213528', own: '#3b7a4a', text: '#e6f2e8', muted: '#95b09b', accent: '#8bc34a' },
+    { id: 'amethyst', page: '#17111f', bar: '#20172c', surface: '#31243f', own: '#7446a8', text: '#f0e8f8', muted: '#ab98c0', accent: '#c792ea' },
+    { id: 'contrast', page: '#000000', bar: '#0a0a0a', surface: '#1c1c1c', own: '#005a9e', text: '#ffffff', muted: '#c8c8c8', accent: '#ffd400' },
+  ];
+
+  function themeToSettings(theme) {
+    const colors = {
+      chatOwnBubbleColor: theme.own,
+      chatOwnTextColor: '#ffffff',
+      chatOtherBubbleColor: theme.surface,
+      chatOtherBubbleTextColor: theme.text,
+      chatConversationBgColor: theme.page,
+      chatSenderNameColor: theme.accent,
+      chatTimestampColor: theme.muted,
+      chatSectionHeaderColor: theme.text,
+      chatInputBgColor: theme.surface,
+      chatInputTextColor: theme.text,
+      resourceTickerScrollbarColor: theme.accent,
+      resourceCardBgColor: theme.surface,
+      exchangeResourceIconBgColor: theme.surface,
+      pageBgColor: theme.page,
+      topBarColor: theme.bar,
+      bottomBarColor: theme.bar,
+      statBarTextColor: '#ffffff',
+      mentionBgColor: theme.bar,
+      activeContactBgColor: theme.own,
+      mentionLinkColor: theme.accent,
+      chatScrollbarColor: theme.accent,
+    };
+    Object.keys(colors).forEach((key) => {
+      colors[`${key}Alpha`] = 100;
+    });
+    return colors;
+  }
+
+  // Code « FOX1-… » : 4 octets par couleur (rouge, vert, bleu, opacité) dans
+  // l'ordre de CHAT_COLOR_FIELDS, puis un octet de contrôle. Cet ordre fait
+  // partie du format : une nouvelle couleur s'ajoute à la FIN de la liste.
+  const THEME_CODE_PREFIX = 'FOX1-';
+
+  function checksum(bytes) {
+    return bytes.reduce((sum, b) => (sum * 31 + b) % 251, 7);
+  }
+
+  function encodeTheme(settings) {
+    const bytes = [];
+    CHAT_COLOR_FIELDS.forEach((f) => {
+      const hex = settings[f.settingKey];
+      bytes.push(parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), settings[`${f.settingKey}Alpha`]);
+    });
+    bytes.push(checksum(bytes));
+    return THEME_CODE_PREFIX + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  // Renvoie les couleurs du code, ou null s'il est incomplet ou mal recopié.
+  function decodeTheme(code) {
+    const compact = code.replace(/\s/g, '');
+    if (!compact.startsWith(THEME_CODE_PREFIX)) return null;
+    let bytes;
+    try {
+      bytes = Array.from(atob(compact.slice(THEME_CODE_PREFIX.length).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    } catch (err) {
+      return null;
+    }
+    const control = bytes.pop();
+    if (bytes.length === 0 || bytes.length % 4 !== 0 || bytes.length / 4 > CHAT_COLOR_FIELDS.length || checksum(bytes) !== control) return null;
+    const colors = {};
+    for (let i = 0; i < bytes.length / 4; i += 1) {
+      const [r, g, b, alpha] = bytes.slice(i * 4, i * 4 + 4);
+      const { settingKey } = CHAT_COLOR_FIELDS[i];
+      colors[settingKey] = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+      colors[`${settingKey}Alpha`] = alpha;
+    }
+    return sanitizeSettings(colors);
+  }
+
+  // --- Diagnostic ---
+  //
+  // Une mise à jour du jeu peut rendre un repère introuvable sans qu'aucune
+  // erreur n'apparaisse. Ce contrôle dit, pour la page affichée, ce que
+  // l'outil reconnaît encore.
+  const GAME_CLASSES = ['css-4hxmqy', 'css-1h4m491', 'css-15aq8s1', 'css-50zrmy', 'css-12lfnwr', 'css-1k853ki', 'css-q07d9g', 'css-1p8iboq', 'css-15rmbqw', 'css-1tkqeqv', 'css-2iawg9', 'css-l1ucdn', 'css-19nouqw'];
+
+  function runDiagnostic() {
+    const count = (selector) => document.querySelectorAll(selector).length;
+    const onMarket = getMarketResourceIdFromUrl() != null;
+    const onContracts = location.pathname.includes('/warehouse/incoming-contracts/');
+    const rows = Array.from(document.querySelectorAll(MARKET_ROW_SELECTOR));
+    const contracts = Array.from(document.querySelectorAll(CONTRACT_ROW_SELECTOR));
+    const buildingCount = count(BUILDING_SELECTOR);
+    const readBuildings = computeBuildingOverview() || [];
+    const ratio = (read, total) => ({ state: read > 0 ? 'ok' : 'warn', detail: `${read}/${total}` });
+    const elsewhere = (key) => ({ state: 'off', detail: t(key) });
+    const warehouseCheck = () => {
+      const stock = readWarehousePage();
+      return { state: stock ? 'ok' : 'warn', detail: stock ? t('diag.qualities', { count: Object.keys(stock.qualities).length }) : t('diag.notFound') };
+    };
+    const classesFound = GAME_CLASSES.filter((c) => count(`.${c}`) > 0).length;
+    return [
+      { label: 'diag.realm', state: currentRealmId != null ? 'ok' : 'warn', detail: currentRealmId != null ? String(currentRealmId) : t('diag.notFound') },
+      { label: 'diag.level', state: findLevelBadgeElement() ? 'ok' : 'warn', detail: findLevelBadgeElement() ? 'OK' : t('diag.notFound') },
+      { label: 'diag.buildings', ...(buildingCount > 0 ? ratio(readBuildings.length, buildingCount) : elsewhere('diag.goMap')) },
+      { label: 'diag.timers', ...(readBuildings.length > 0 ? ratio(readBuildings.filter((b) => b.remainingMs != null).length, readBuildings.length) : elsewhere('diag.goMap')) },
+      { label: 'diag.market', ...(onMarket ? ratio(rows.filter(parseMarketRowAria).length, rows.length) : elsewhere('diag.goMarket')) },
+      { label: 'diag.contracts', ...(onContracts ? ratio(contracts.filter(parseContractAria).length, contracts.length) : elsewhere('diag.goContracts')) },
+      { label: 'diag.warehouse', ...(/\/warehouse\/[^/]+\/?$/.test(location.pathname) && !onContracts ? warehouseCheck() : elsewhere('diag.goWarehouse')) },
+      { label: 'diag.colors', state: classesFound > 0 ? 'ok' : 'off', detail: `${classesFound}/${GAME_CLASSES.length}` },
+      { label: 'diag.storage', state: HAS_GM_STORAGE ? 'ok' : 'warn', detail: HAS_GM_STORAGE ? 'Tampermonkey' : t('diag.browserOnly') },
+    ];
+  }
+
+  function renderDiagnostic() {
+    const container = document.getElementById('kc-diag-results');
+    if (!container) return;
+    const icons = { ok: '✓', warn: '⚠', off: '–' };
+    container.innerHTML =
+      runDiagnostic()
+        .map(
+          (r) => `
+            <div class="kc-diag-row">
+              <span>${t(r.label)}</span>
+              <span class="kc-diag-state kc-diag-${r.state}">${icons[r.state]} ${escapeHtml(r.detail)}</span>
+            </div>
+          `
+        )
+        .join('') + `<p class="kc-options-hint">${t('diag.legend', { version: CURRENT_SCRIPT_VERSION || '?' })}</p>`;
+    const panel = container.closest('.kc-panel');
+    panel.scrollTop = panel.scrollHeight; // le résultat s'affiche tout en bas
+  }
+
   function createOptionsPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-options-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-options-panel');
     const settings = loadSettings();
     panel.innerHTML = `
-      <span id="kc-options-status">FoxTool — ${t('options.title')}</span>
+      <span id="kc-options-status" class="kc-panel-title">FoxTool — ${t('options.title')}</span>
       <div id="kc-options-body">
         <label class="kc-options-row">
           <input type="checkbox" id="kc-options-restaurants" ${settings.hasRestaurants ? 'checked' : ''} />
@@ -4909,6 +5564,22 @@
           <span>${t('options.notifyBuildings')}</span>
         </label>
         <p class="kc-options-hint">${t('options.notifyBuildingsHint')}</p>
+        <label class="kc-options-row" style="margin-top:14px;">
+          <input type="checkbox" id="kc-options-notify-phase" ${settings.notifyPhase ? 'checked' : ''} />
+          <span>${t('options.notifyPhase')}</span>
+        </label>
+        <label class="kc-options-row" style="margin-top:8px;">
+          <input type="checkbox" id="kc-options-notify-events" ${settings.notifyEvents ? 'checked' : ''} />
+          <span>${t('options.notifyEvents')}</span>
+        </label>
+        <p class="kc-options-hint">${t('options.notifyHint')}</p>
+        <label class="kc-options-row" style="margin-top:14px;" for="kc-options-next"><span>${t('options.next')}</span></label>
+        <select id="kc-options-next" class="kc-field kc-block-field">
+          ${SETTINGS_CHOICES.nextBuildingDisplay
+            .map((mode) => `<option value="${mode}" ${settings.nextBuildingDisplay === mode ? 'selected' : ''}>${t(`options.next.${mode}`)}</option>`)
+            .join('')}
+        </select>
+        <p class="kc-options-hint">${t('options.nextHint')}</p>
         <label class="kc-options-row" style="margin-top:14px;justify-content:space-between;">
           <span>${t('options.language')}</span>
         </label>
@@ -4917,13 +5588,29 @@
           <option value="en" ${settings.language === 'en' ? 'selected' : ''}>English</option>
         </select>
         <p class="kc-options-hint">${t('options.languageHint')}</p>
+        <button id="kc-options-diagnostic" type="button" class="kc-options-reset-btn">${t('diag.run')}</button>
+        <div id="kc-diag-results"></div>
       </div>
-      <div id="kc-options-footer">
-        <button id="kc-options-close" type="button">${t('common.close')}</button>
+      <div id="kc-options-footer" class="kc-panel-footer">
+        <button id="kc-options-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
 
+    [
+      ['phase', 'notifyPhase'],
+      ['events', 'notifyEvents'],
+    ].forEach(([id, key]) => {
+      panel.querySelector(`#kc-options-notify-${id}`).addEventListener('change', (e) => {
+        saveSettings({ [key]: e.target.checked });
+        if (e.target.checked) askNotificationPermission();
+      });
+    });
+    panel.querySelector('#kc-options-next').addEventListener('change', (e) => {
+      saveSettings({ nextBuildingDisplay: e.target.value });
+      renderNextBuilding();
+    });
+    panel.querySelector('#kc-options-diagnostic').addEventListener('click', renderDiagnostic);
     panel.querySelector('#kc-options-restaurants').addEventListener('change', (e) => {
       saveSettings({ hasRestaurants: e.target.checked });
       renderEventsPanel(lastFetchedEvents, lastResourceNames); // ré-affiche instantanément sans nouvel appel réseau
@@ -4967,7 +5654,7 @@
       rebuildAllPanels('kc-options-panel');
     });
 
-    panel.querySelector('#kc-options-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-options-close').addEventListener('click', dismissPanels);
   }
 
   // --- Personnalisation (filtre couleur, favicon, couleurs du chat, fond d'écran) ---
@@ -4984,6 +5671,7 @@
       settings: loadSettings(),
       recreationalLevels: loadRecreationalLevels(),
       background: loadCustomBackground(),
+      watch: loadWatch(),
     };
     if (includeNotes) data.notes = { tabs: notesState.tabs, active: notesState.active };
     downloadJson(data, 'foxtool-sauvegarde');
@@ -5012,6 +5700,7 @@
       settings,
       levels,
       background: isValidBackground(background) ? background : null,
+      watch: sanitizeWatch(data.watch),
       notes: data.notes || data.tabs ? parseNotesState(data.notes || data) : null,
     };
   }
@@ -5027,12 +5716,14 @@
       }
       const hasSettings = Object.keys(backup.settings).length > 0;
       const hasLevels = Object.keys(backup.levels).length > 0;
-      if (!hasSettings && !hasLevels && !backup.background && !backup.notes) {
+      const hasWatch = Object.keys(backup.watch).length > 0;
+      if (!hasSettings && !hasLevels && !hasWatch && !backup.background && !backup.notes) {
         alert(t('alert.importNothingFound'));
         return;
       }
       if (hasSettings) saveSettings(backup.settings);
       if (hasLevels) writeDurable(RECREATIONAL_LEVELS_KEY, JSON.stringify({ ...loadRecreationalLevels(), ...backup.levels }));
+      if (hasWatch) writeDurable(WATCH_KEY, JSON.stringify({ ...loadWatch(), ...backup.watch }));
       if (backup.background && !saveCustomBackground(backup.background)) alert(t('alert.imageSaveFailed'));
       if (backup.notes) replaceNotes(backup.notes);
       currentLanguage = loadSettings().language;
@@ -5044,13 +5735,11 @@
   }
 
   function createCustomizationPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-customization-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-customization-panel');
     const settings = loadSettings();
     const hasCustomBg = !!loadCustomBackground();
     panel.innerHTML = `
-      <span id="kc-customization-status">FoxTool — ${t('customization.title')}</span>
+      <span id="kc-customization-status" class="kc-panel-title">FoxTool — ${t('customization.title')}</span>
       <div id="kc-customization-body">
         <div id="kc-customization-backup-row">
           <button id="kc-customization-export" type="button" class="kc-options-reset-btn">${t('customization.export')}</button>
@@ -5100,6 +5789,23 @@
           <input type="checkbox" id="kc-customization-chat-colors" ${settings.chatColorsEnabled ? 'checked' : ''} />
           <span>${t('customization.chatColors')}</span>
         </label>
+        <p class="kc-options-hint">${t('theme.hint')}</p>
+        <div id="kc-theme-list">
+          ${THEMES.map(
+            (theme) => `
+              <button type="button" class="kc-theme-btn" data-theme-id="${theme.id}" style="background:${theme.surface};color:${theme.text};border-color:${theme.accent}">
+                <span style="background:${theme.accent}"></span>${t(`theme.${theme.id}`)}
+              </button>
+            `
+          ).join('')}
+        </div>
+        <button id="kc-theme-undo" type="button" class="kc-options-reset-btn" hidden>${t('theme.undo')}</button>
+        <div id="kc-theme-code-row">
+          <input type="text" id="kc-theme-code" class="kc-field" placeholder="${THEME_CODE_PREFIX}…" aria-label="${t('theme.code')}" spellcheck="false" autocomplete="off" />
+          <button id="kc-theme-apply" type="button" class="kc-btn">${t('theme.apply')}</button>
+          <button id="kc-theme-copy" type="button" class="kc-btn">${t('theme.copy')}</button>
+        </div>
+        <p id="kc-theme-status" class="kc-options-hint" role="status"></p>
         <div class="kc-options-chat-colors-grid">
           ${CHAT_COLOR_FIELDS.map(
             (f) => `
@@ -5142,8 +5848,8 @@
         </button>
         <p class="kc-options-hint">${t('customization.customBgHint')}</p>
       </div>
-      <div id="kc-customization-footer">
-        <button id="kc-customization-close" type="button">${t('common.close')}</button>
+      <div id="kc-customization-footer" class="kc-panel-footer">
+        <button id="kc-customization-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
@@ -5211,11 +5917,71 @@
     const chatAlphaInputs = panel.querySelectorAll('.kc-options-chat-colors-grid input[data-alpha-key]');
     const chatResetBtn = panel.querySelector('#kc-customization-chat-reset');
 
+    // Remet les champs du panneau d'accord avec les réglages
+    const syncColorInputs = () => {
+      const current = loadSettings();
+      panel.querySelector('#kc-customization-chat-colors').checked = current.chatColorsEnabled;
+      chatColorInputs.forEach((input) => {
+        input.value = current[input.dataset.settingKey];
+        input.disabled = !current.chatColorsEnabled;
+      });
+      chatAlphaInputs.forEach((input) => {
+        input.value = current[input.dataset.alphaKey];
+        input.disabled = !current.chatColorsEnabled;
+      });
+      chatResetBtn.disabled = !current.chatColorsEnabled;
+    };
+
+    const themeStatus = panel.querySelector('#kc-theme-status');
+    const themeUndo = panel.querySelector('#kc-theme-undo');
+    let colorsBeforeTheme = null;
+    const setColors = (patch) => {
+      saveSettings(patch);
+      applyChatColors();
+      syncColorInputs();
+    };
+    const applyTheme = (colors) => {
+      const current = loadSettings();
+      if (!colorsBeforeTheme) {
+        colorsBeforeTheme = { chatColorsEnabled: current.chatColorsEnabled };
+        CHAT_COLOR_FIELDS.forEach((f) => {
+          colorsBeforeTheme[f.settingKey] = current[f.settingKey];
+          colorsBeforeTheme[`${f.settingKey}Alpha`] = current[`${f.settingKey}Alpha`];
+        });
+      }
+      setColors({ ...colors, chatColorsEnabled: true });
+      themeUndo.hidden = false;
+    };
+    panel.querySelector('#kc-theme-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('.kc-theme-btn');
+      if (!btn) return;
+      applyTheme(themeToSettings(THEMES.find((theme) => theme.id === btn.dataset.themeId)));
+      themeStatus.textContent = '';
+    });
+    themeUndo.addEventListener('click', () => {
+      setColors(colorsBeforeTheme);
+      colorsBeforeTheme = null;
+      themeUndo.hidden = true;
+      themeStatus.textContent = '';
+    });
+    panel.querySelector('#kc-theme-apply').addEventListener('click', () => {
+      const colors = decodeTheme(panel.querySelector('#kc-theme-code').value);
+      if (colors) applyTheme(colors);
+      themeStatus.textContent = t(colors ? 'theme.applied' : 'theme.invalid');
+    });
+    panel.querySelector('#kc-theme-copy').addEventListener('click', () => {
+      const field = panel.querySelector('#kc-theme-code');
+      field.value = encodeTheme(loadSettings());
+      field.select();
+      const done = () => (themeStatus.textContent = t('theme.copied'));
+      const manual = () => (themeStatus.textContent = t('theme.copyManually'));
+      if (navigator.clipboard) navigator.clipboard.writeText(field.value).then(done, manual);
+      else manual();
+    });
+
     panel.querySelector('#kc-customization-chat-colors').addEventListener('change', (e) => {
       saveSettings({ chatColorsEnabled: e.target.checked });
-      chatColorInputs.forEach((input) => (input.disabled = !e.target.checked));
-      chatAlphaInputs.forEach((input) => (input.disabled = !e.target.checked));
-      chatResetBtn.disabled = !e.target.checked;
+      syncColorInputs();
       applyChatColors();
     });
     chatColorInputs.forEach((input) => {
@@ -5236,17 +6002,10 @@
         defaults[f.settingKey] = DEFAULT_SETTINGS[f.settingKey];
         defaults[`${f.settingKey}Alpha`] = DEFAULT_SETTINGS[`${f.settingKey}Alpha`];
       });
-      saveSettings(defaults);
-      chatColorInputs.forEach((input) => {
-        input.value = defaults[input.dataset.settingKey];
-      });
-      chatAlphaInputs.forEach((input) => {
-        input.value = defaults[input.dataset.alphaKey];
-      });
-      applyChatColors();
+      setColors(defaults);
     });
 
-    panel.querySelector('#kc-customization-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-customization-close').addEventListener('click', dismissPanels);
   }
 
   // --- Statistiques du royaume (API publique SimcoTools) ---
@@ -5267,7 +6026,7 @@
   };
 
   function fetchRealmBuildingStats(realmId) {
-    return gmFetchJson(`https://api.simcotools.com/v1/realms/${realmId}/stats/buildings?disable_pagination=true`);
+    return gmFetchJson(`https://api.simcotools.com/v1/realms/${realmId}/stats/buildings?disable_pagination=true`, currentLanguage);
   }
 
   function fetchRealmPhase(realmId) {
@@ -5296,7 +6055,7 @@
     items = items.slice().sort(sorters[realmStatsState.sort] || sorters.count_desc);
 
     if (items.length === 0) {
-      list.innerHTML = `<p id="kc-realmstats-empty">${t('realmStats.noMatch')}</p>`;
+      list.innerHTML = `<p id="kc-realmstats-empty" class="kc-empty">${t('realmStats.noMatch')}</p>`;
       return;
     }
     const maxCount = Math.max(...items.map((b) => b.count), 1);
@@ -5343,9 +6102,9 @@
   function refreshRealmStats() {
     if (realmStatsRefreshInFlight) return; // un rafraîchissement est déjà en cours, on ignore ce nouveau clic
     const list = document.getElementById('kc-realmstats-list');
-    if (list) list.innerHTML = `<p id="kc-realmstats-empty">${t('common.loading')}</p>`;
+    if (list) list.innerHTML = `<p id="kc-realmstats-empty" class="kc-empty">${t('common.loading')}</p>`;
     if (currentRealmId == null) {
-      if (list) list.innerHTML = `<p id="kc-realmstats-empty">${t('common.waitingGameData')}</p>`;
+      if (list) list.innerHTML = `<p id="kc-realmstats-empty" class="kc-empty">${t('common.waitingGameData')}</p>`;
       return;
     }
     realmStatsRefreshInFlight = true;
@@ -5354,12 +6113,13 @@
         realmStatsState.buildings = buildingStats.buildings || [];
         realmStatsState.totalBuildings = buildingStats.total_buildings ?? buildingStats.totalBuildings ?? 0;
         realmStatsState.phase = phase;
+        rememberPhase(currentRealmId, phase);
         renderRealmStatsSummary();
         renderRealmStatsList();
       })
       .catch((err) => {
         console.error('[FoxTool] Échec du chargement des statistiques du royaume :', err);
-        if (list) list.innerHTML = `<p id="kc-realmstats-empty">${t('common.loadFailed')}</p>`;
+        if (list) list.innerHTML = `<p id="kc-realmstats-empty" class="kc-empty">${t('common.loadFailed')}</p>`;
       })
       .finally(() => {
         realmStatsRefreshInFlight = false;
@@ -5367,18 +6127,16 @@
   }
 
   function createRealmStatsPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-realmstats-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-realmstats-panel');
     panel.innerHTML = `
-      <span id="kc-realmstats-status">FoxTool — ${t('realmStats.title')}</span>
+      <span id="kc-realmstats-status" class="kc-panel-title">FoxTool — ${t('realmStats.title')}</span>
       <div id="kc-realmstats-summary">
         <span id="kc-realmstats-total">—</span>
         <span id="kc-realmstats-phase" class="kc-phase-badge kc-phase-normal" style="display:none"></span>
       </div>
-      <div id="kc-realmstats-controls">
-        <input type="text" id="kc-realmstats-search" placeholder="${t('realmStats.searchPlaceholder')}" />
-        <select id="kc-realmstats-sort">
+      <div id="kc-realmstats-controls" class="kc-panel-controls">
+        <input type="text" id="kc-realmstats-search" class="kc-field" placeholder="${t('realmStats.searchPlaceholder')}" />
+        <select id="kc-realmstats-sort" class="kc-field">
           <option value="count_desc">${t('realmStats.sortCountDesc')}</option>
           <option value="count_asc">${t('realmStats.sortCountAsc')}</option>
           <option value="name_asc">${t('realmStats.sortNameAsc')}</option>
@@ -5386,15 +6144,17 @@
         </select>
       </div>
       <div id="kc-realmstats-list">
-        <p id="kc-realmstats-empty">${t('realmStats.openToLoad')}</p>
+        <p id="kc-realmstats-empty" class="kc-empty">${t('realmStats.openToLoad')}</p>
       </div>
-      <div id="kc-realmstats-footer">
-        <button id="kc-realmstats-refresh" type="button">${t('common.refresh')}</button>
-        <button id="kc-realmstats-close" type="button">${t('common.close')}</button>
+      <div id="kc-realmstats-footer" class="kc-panel-footer">
+        <button id="kc-realmstats-refresh" type="button" class="kc-btn">${t('common.refresh')}</button>
+        <button id="kc-realmstats-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
 
+    panel.querySelector('#kc-realmstats-search').value = realmStatsState.search;
+    panel.querySelector('#kc-realmstats-sort').value = realmStatsState.sort;
     panel.querySelector('#kc-realmstats-search').addEventListener('input', (e) => {
       realmStatsState.search = e.target.value;
       renderRealmStatsList();
@@ -5404,14 +6164,14 @@
       renderRealmStatsList();
     });
     panel.querySelector('#kc-realmstats-refresh').addEventListener('click', () => refreshRealmStats());
-    panel.querySelector('#kc-realmstats-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-realmstats-close').addEventListener('click', dismissPanels);
   }
 
   // --- Saisons (données statiques, confirmées via l'encyclopédie du jeu) ---
 
   function renderSeasonCard(season) {
     const realmId = currentRealmId == null ? 0 : currentRealmId;
-    const url = `https://www.simcompanies.com/fr/encyclopedia/${realmId}/${season.slug}/${season.key}/`;
+    const url = localizedUrl('https://www.simcompanies.com', `encyclopedia/${realmId}/${season.slug}/${season.key}/`);
     const dates = season.datesKey ? t(season.datesKey) : '';
     return `
       <a class="kc-season-card" href="${url}" target="_blank" rel="noopener noreferrer">
@@ -5425,23 +6185,22 @@
   }
 
   function createSeasonsPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-seasons-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-seasons-panel');
     panel.innerHTML = `
-      <span id="kc-seasons-status">FoxTool — ${t('seasons.title')}</span>
+      <span id="kc-seasons-status" class="kc-panel-title">FoxTool — ${t('seasons.title')}</span>
       <div id="kc-seasons-body">
+        <p class="kc-options-hint">${t('seasons.yearHint')}</p>
         <p class="kc-seasons-group-title">${t('seasons.production')}</p>
         ${SEASONS_DATA.production.map(renderSeasonCard).join('')}
         <p class="kc-seasons-group-title">${t('seasons.retail')}</p>
         ${SEASONS_DATA.retail.map(renderSeasonCard).join('')}
       </div>
-      <div id="kc-seasons-footer">
-        <button id="kc-seasons-close" type="button">${t('common.close')}</button>
+      <div id="kc-seasons-footer" class="kc-panel-footer">
+        <button id="kc-seasons-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
-    panel.querySelector('#kc-seasons-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-seasons-close').addEventListener('click', dismissPanels);
   }
 
   // --- Modérateurs (données statiques) ---
@@ -5456,20 +6215,18 @@
   }
 
   function createModeratorsPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-moderators-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-moderators-panel');
     panel.innerHTML = `
-      <span id="kc-moderators-status">FoxTool — ${t('moderators.title')}</span>
+      <span id="kc-moderators-status" class="kc-panel-title">FoxTool — ${t('moderators.title')}</span>
       <div id="kc-moderators-body">
         ${MODERATORS_DATA.map(renderModeratorRow).join('')}
       </div>
-      <div id="kc-moderators-footer">
-        <button id="kc-moderators-close" type="button">${t('common.close')}</button>
+      <div id="kc-moderators-footer" class="kc-panel-footer">
+        <button id="kc-moderators-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
-    panel.querySelector('#kc-moderators-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-moderators-close').addEventListener('click', dismissPanels);
   }
 
   // --- Outils externes (liens communautaires) ---
@@ -5484,46 +6241,69 @@
   }
 
   function createExternalToolsPanel() {
-    const panel = document.createElement('div');
-    panel.id = 'kc-externaltools-panel';
-    panel.setAttribute('role', 'status');
+    const panel = newPanel('kc-externaltools-panel');
     panel.innerHTML = `
-      <span id="kc-externaltools-status">FoxTool — ${t('externalTools.title')}</span>
+      <span id="kc-externaltools-status" class="kc-panel-title">FoxTool — ${t('externalTools.title')}</span>
       <div id="kc-externaltools-body">
         ${EXTERNAL_TOOLS_DATA.map(renderExternalToolRow).join('')}
       </div>
-      <div id="kc-externaltools-footer">
-        <button id="kc-externaltools-close" type="button">${t('common.close')}</button>
+      <div id="kc-externaltools-footer" class="kc-panel-footer">
+        <button id="kc-externaltools-close" type="button" class="kc-btn">${t('common.close')}</button>
       </div>
     `;
     document.body.appendChild(panel);
-    panel.querySelector('#kc-externaltools-close').addEventListener('click', () => closeAllPanels());
+    panel.querySelector('#kc-externaltools-close').addEventListener('click', dismissPanels);
   }
 
   // --- Gestion commune : ouverture exclusive des panneaux ---
 
-  const OVERLAY_PANEL_IDS = ['kc-menu-panel', 'kc-xp-panel', 'kc-moderators-panel', 'kc-events-panel', 'kc-options-panel', 'kc-customization-panel', 'kc-realmstats-panel', 'kc-seasons-panel', 'kc-prices-panel', 'kc-externaltools-panel', 'kc-buildings-panel', 'kc-notes-panel', 'kc-changelog-panel'];
+  // Chaque panneau n'est construit qu'à sa première ouverture : rien à créer
+  // au chargement du jeu pour des outils qu'on n'ouvrira peut-être pas.
+  const PANEL_FACTORIES = {
+    'kc-menu-panel': createMenu,
+    'kc-xp-panel': createXpPanel,
+    'kc-moderators-panel': createModeratorsPanel,
+    'kc-externaltools-panel': createExternalToolsPanel,
+    'kc-events-panel': createEventsPanel,
+    'kc-buildings-panel': createBuildingsPanel,
+    'kc-realmstats-panel': createRealmStatsPanel,
+    'kc-seasons-panel': createSeasonsPanel,
+    'kc-prices-panel': createPricesPanel,
+    'kc-margin-panel': createMarginPanel,
+    'kc-notes-panel': createNotesPanel,
+    'kc-customization-panel': createCustomizationPanel,
+    'kc-options-panel': createOptionsPanel,
+    'kc-changelog-panel': createChangelogPanel,
+  };
+  const OVERLAY_PANEL_IDS = Object.keys(PANEL_FACTORIES);
 
   function closeAllPanels() {
-    OVERLAY_PANEL_IDS.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.classList.remove('kc-open');
-    });
+    OVERLAY_PANEL_IDS.forEach((id) => document.getElementById(id)?.classList.remove('kc-open'));
     const menuBtn = document.getElementById('kc-menu-btn');
-    if (menuBtn) {
-      menuBtn.classList.remove('kc-open');
-      menuBtn.setAttribute('aria-expanded', 'false');
-    }
-    const xpBtn = document.getElementById('kc-xp-toggle');
-    if (xpBtn) xpBtn.setAttribute('aria-expanded', 'false');
+    menuBtn?.classList.remove('kc-open');
+    menuBtn?.setAttribute('aria-expanded', 'false');
+    document.getElementById('kc-xp-toggle')?.setAttribute('aria-expanded', 'false');
   }
 
-  function openPanel(id) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const wasOpen = el.classList.contains('kc-open');
+  // Fermeture demandée par le joueur (bouton Fermer, Échap) : au clavier, on
+  // le ramène sur le bouton du menu plutôt que de perdre sa position.
+  function dismissPanels() {
+    const hadFocus = !!document.activeElement?.closest('.kc-panel');
     closeAllPanels();
-    if (!wasOpen) el.classList.add('kc-open');
+    if (hadFocus) document.getElementById('kc-menu-btn')?.focus({ preventScroll: true });
+  }
+
+  // Ouvre le panneau, ou le ferme s'il l'était déjà. Renvoie true s'il est ouvert.
+  function openPanel(id) {
+    if (!document.getElementById(id)) PANEL_FACTORIES[id]();
+    const el = document.getElementById(id);
+    const willOpen = !el.classList.contains('kc-open');
+    closeAllPanels();
+    if (willOpen) {
+      el.classList.add('kc-open');
+      el.focus({ preventScroll: true });
+    }
+    return willOpen;
   }
 
   // Même technique que le masquage du bandeau des bâtiments (règle CSS
@@ -5554,10 +6334,9 @@
 
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const wasOpen = document.getElementById('kc-xp-panel').classList.contains('kc-open');
-      openPanel('kc-xp-panel');
-      btn.setAttribute('aria-expanded', String(!wasOpen));
-      if (!wasOpen) refreshXpData();
+      const isOpen = openPanel('kc-xp-panel');
+      btn.setAttribute('aria-expanded', String(isOpen));
+      if (isOpen) refreshXpData();
     });
   }
 
@@ -5567,30 +6346,38 @@
   // peut changer à chaque mise à jour du jeu) : on repère l'élément par le
   // texte qu'il affiche ("Lv. 50 (84%)"), ce qui est bien plus stable.
 
+  const LEVEL_BADGE_REGEX = /Lv\.?\s*\d+\s*\(\s*\d+\s*%\s*\)/;
+
   function findLevelBadgeElement() {
-    const regex = /Lv\.?\s*\d+\s*\(\s*\d+\s*%\s*\)/;
-    const all = Array.from(document.querySelectorAll('body *'));
-    const matches = all.filter((el) => regex.test(el.textContent));
-    if (matches.length === 0) return null;
-    // On garde l'élément le plus "profond" contenant le texte complet,
-    // pas ses parents (sinon on récupère tout le bandeau du haut).
-    const leafMatches = matches.filter(
-      (el) => !Array.from(el.querySelectorAll('*')).some((child) => matches.includes(child))
-    );
-    return leafMatches[0] || null;
+    // On descend uniquement dans les éléments qui contiennent le texte, au
+    // lieu de relire celui de toute la page. La barre du haut est essayée
+    // d'abord : un joueur peut écrire « Lv. 5 (10%) » dans le chat.
+    const roots = [document.querySelector('.navbar-fixed-top'), document.getElementById('root'), document.body];
+    for (const root of roots) {
+      if (!root || !LEVEL_BADGE_REGEX.test(root.textContent)) continue;
+      let el = root;
+      let child = el;
+      while (child) {
+        el = child;
+        child = Array.from(el.children).find((c) => LEVEL_BADGE_REGEX.test(c.textContent));
+      }
+      return el;
+    }
+    return null;
   }
 
   function positionXpToggleButton() {
     const btn = document.getElementById('kc-xp-toggle');
-    if (!btn) return;
+    if (!btn) return false;
     const badge = findLevelBadgeElement();
-    if (!badge) return; // le badge n'est pas encore rendu : on garde la position par défaut
+    if (!badge) return false; // le badge n'est pas encore rendu : on garde la position par défaut
     const badgeRect = badge.getBoundingClientRect();
     const btnRect = btn.getBoundingClientRect();
     const centeredLeft = badgeRect.left + badgeRect.width / 2 - btnRect.width / 2;
     btn.style.top = `${Math.round(badgeRect.bottom + 8)}px`;
     btn.style.left = `${Math.round(centeredLeft)}px`;
     btn.style.right = 'auto';
+    return true;
   }
 
   // --- Bouton + menu déroulant persistant ---
@@ -5599,8 +6386,11 @@
     list.innerHTML = '';
     getMenuItems().forEach((item) => {
       const li = document.createElement('li');
-      li.textContent = item.label;
-      li.addEventListener('click', () => item.onSelect());
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => item.onSelect());
+      li.appendChild(btn);
       list.appendChild(li);
     });
   }
@@ -5618,10 +6408,9 @@
     btn.setAttribute('aria-label', t('menu.openAria'));
     btn.setAttribute('aria-expanded', 'false');
 
-    const panel = document.createElement('div');
-    panel.id = 'kc-menu-panel';
+    const panel = newPanel('kc-menu-panel');
     panel.innerHTML = `
-      <div id="kc-menu-header">FoxTool</div>
+      <div id="kc-menu-header" class="kc-panel-title">FoxTool<span id="kc-menu-phase"></span></div>
       <ul id="kc-menu-list"></ul>
     `;
 
@@ -5629,13 +6418,13 @@
 
     document.body.appendChild(btn);
     document.body.appendChild(panel);
+    renderMenuPhase();
 
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const wasOpen = panel.classList.contains('kc-open');
-      openPanel('kc-menu-panel');
-      btn.classList.toggle('kc-open', !wasOpen);
-      btn.setAttribute('aria-expanded', String(!wasOpen));
+      const isOpen = openPanel('kc-menu-panel');
+      btn.classList.toggle('kc-open', isOpen);
+      btn.setAttribute('aria-expanded', String(isOpen));
     });
   }
 
@@ -5652,49 +6441,21 @@
     if (!isInsideOverlay && !isTriggerBtn) closeAllPanels();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeAllPanels();
+    if (e.key === 'Escape') dismissPanels();
   });
 
-  // Un changement de langue en cours de session doit se refléter partout :
-  // plus simple et plus fiable de retirer tous les panneaux et de les
-  // reconstruire à neuf (comme on le fait déjà pour l'import de réglages)
-  // que de mettre à jour chaque texte affiché un par un.
+  // Changement de langue ou import : plus simple et plus sûr de tout retirer
+  // et reconstruire que de mettre à jour chaque texte un par un.
   function rebuildAllPanels(panelToOpen) {
     flushNotesSave(); // une frappe en cours ne doit pas disparaître avec son panneau
-    ['kc-menu-btn', 'kc-menu-panel', 'kc-xp-panel', 'kc-xp-toggle', 'kc-moderators-panel', 'kc-events-panel', 'kc-options-panel', 'kc-customization-panel', 'kc-realmstats-panel', 'kc-seasons-panel', 'kc-prices-panel', 'kc-externaltools-panel', 'kc-buildings-panel', 'kc-notes-panel', 'kc-changelog-panel', 'kc-calc'].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.remove();
-    });
-
+    setPicking(false);
+    [...OVERLAY_PANEL_IDS, 'kc-menu-btn', 'kc-xp-toggle', 'kc-calc', 'kc-next'].forEach((id) => document.getElementById(id)?.remove());
     createMenu();
-    createXpPanel();
-    renderXpSparkline(loadXpSamples());
     createXpToggleButton();
-    createModeratorsPanel();
-    createEventsPanel();
-    createOptionsPanel();
-    createCustomizationPanel();
-    createRealmStatsPanel();
-    createSeasonsPanel();
-    createPricesPanel();
-    createExternalToolsPanel();
-    createBuildingsPanel();
-    createNotesPanel();
-    createChangelogPanel();
-    createCalcWidget();
-
+    positionXpToggleButton();
+    if (calcUi.open) createCalcWidget();
+    renderNextBuilding();
     openPanel(panelToOpen);
-
-    // Redessine les données déjà chargées dans la nouvelle langue plutôt
-    // que de forcer un nouvel appel réseau pour rien.
-    if (lastFetchedEvents.length > 0) renderEventsPanel(lastFetchedEvents, lastResourceNames);
-    if (pricesState.items.length > 0) renderPricesList();
-    if (realmStatsState.buildings.length > 0) {
-      renderRealmStatsSummary();
-      renderRealmStatsList();
-    }
-    if (buildingsState.buildings.length > 0) renderBuildingsList();
-    refreshXpData();
   }
 
   currentLanguage = loadSettings().language;
@@ -5716,25 +6477,9 @@
   });
 
   createMenu();
-  createXpPanel();
-  renderXpSparkline(loadXpSamples());
   createXpToggleButton();
-  createModeratorsPanel();
-  createEventsPanel();
-  createOptionsPanel();
-  createCustomizationPanel();
-  applyColorFilter();
-  applyChatColors();
-  applyCustomBackground();
-  applyMapOverlayVisibility();
-  createRealmStatsPanel();
-  createSeasonsPanel();
-  createPricesPanel();
-  createExternalToolsPanel();
-  createBuildingsPanel();
-  createNotesPanel();
-  createChangelogPanel();
-  createCalcWidget();
+  applyAllCustomization();
+  if (calcUi.open) createCalcWidget();
   const WELCOME_SHOWN_KEY = 'kc_welcome_shown_v1';
   if (!readDurable(WELCOME_SHOWN_KEY)) {
     showToast('toast.title', 'toast.text');
@@ -5743,18 +6488,27 @@
   refreshXpData();
   setInterval(refreshXpData, XP_POLL_INTERVAL_MS);
 
-  // Le badge de niveau du jeu peut mettre un instant à s'afficher (rendu
-  // React) : on retente le calage à quelques reprises après le chargement.
-  [0, 500, 1500, 3000].forEach((delay) => setTimeout(positionXpToggleButton, delay));
+  // Le badge de niveau du jeu peut mettre un moment à s'afficher : on
+  // retente chaque seconde (30 s au plus), puis une fois la page stabilisée.
+  let badgeAttempts = 0;
+  (function placeXpButton() {
+    badgeAttempts += 1;
+    if (positionXpToggleButton()) setTimeout(positionXpToggleButton, 3000);
+    else if (badgeAttempts < 30) setTimeout(placeXpButton, 1000);
+  })();
   window.addEventListener('resize', positionXpToggleButton);
 
   // Vérifie l'URL/le DOM toutes les 2s pour la page Bourse — aucun appel
   // réseau tant que la ressource affichée ne change pas.
-  setInterval(checkMarketPage, 2000);
+  // En pause quand l'onglet est caché : personne ne regarde ces badges.
+  const whenVisible = (check) => () => {
+    if (!document.hidden) check();
+  };
+  setInterval(whenVisible(checkMarketPage), 2000);
   checkMarketPage();
 
   // Même principe pour les contrats entrants (VWAP par contrat).
-  setInterval(checkIncomingContractsPage, 2000);
+  setInterval(whenVisible(checkIncomingContractsPage), 2000);
   checkIncomingContractsPage();
 
   // Sondage de la carte (toutes les 15s, lecture DOM uniquement, aucun
@@ -5763,6 +6517,9 @@
   function pollMapOverview() {
     const overview = computeBuildingOverview();
     if (loadSettings().notifyBuildingsEnabled) checkBuildingNotifications(overview);
+    if (overview) trackBuildings(overview);
+    renderNextBuilding();
+    checkReminders();
     if (!overview) return; // pas sur la carte
     buildingsState.buildings = overview;
     const panel = document.getElementById('kc-buildings-panel');
@@ -5770,4 +6527,5 @@
   }
   setInterval(pollMapOverview, 15000);
   pollMapOverview();
+  setInterval(pollMarketWatch, 60 * 1000);
 })();
