@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FoxTool (bêta)
 // @namespace    https://github.com/Dwakoz
-// @version      1.37.1
+// @version      1.38.1
 // @description  Extension communautaire pour Sim Companies, développée par le joueur TAMED FOX. Calculateur XP, badges VWAP, prix du marché, bloc-notes, calculatrice et personnalisation.
 // @author       TAMED FOX
 // @match        https://www.simcompanies.com/*
@@ -40,70 +40,26 @@
   // dépendent de la langue choisie — réévalués à chaque reconstruction du
   // menu (au démarrage, et après un changement de langue).
   function getMenuItems() {
+    const tool = (id, labelKey, panelId, refresh) => ({
+      id,
+      label: t(labelKey),
+      panelId,
+      // Un second choix du même outil le referme : rien à rafraîchir dans ce cas.
+      onSelect: () => {
+        if (openPanel(panelId) && refresh) refresh();
+      },
+    });
     const items = [
-      {
-        id: 'moderators',
-        label: t('menu.moderators'),
-        onSelect: () => openPanel('kc-moderators-panel'),
-      },
-      {
-        id: 'external-tools',
-        label: t('menu.externalTools'),
-        onSelect: () => openPanel('kc-externaltools-panel'),
-      },
-      {
-        id: 'market-events',
-        label: t('menu.events'),
-        onSelect: () => {
-          openPanel('kc-events-panel');
-          refreshMarketEvents();
-        },
-      },
-      {
-        id: 'buildings',
-        label: t('menu.buildings'),
-        onSelect: () => {
-          openPanel('kc-buildings-panel');
-          refreshBuildingsPanel();
-        },
-      },
-      {
-        id: 'realm-stats',
-        label: t('menu.realmStats'),
-        onSelect: () => {
-          openPanel('kc-realmstats-panel');
-          refreshRealmStats();
-        },
-      },
-      {
-        id: 'seasons',
-        label: t('menu.seasons'),
-        onSelect: () => openPanel('kc-seasons-panel'),
-      },
-      {
-        id: 'market-prices',
-        label: t('menu.prices'),
-        onSelect: () => {
-          openPanel('kc-prices-panel');
-          refreshMarketPrices();
-        },
-      },
-      {
-        id: 'margin',
-        label: t('menu.margin'),
-        onSelect: () => {
-          openPanel('kc-margin-panel');
-          refreshMarginPanel();
-        },
-      },
-      {
-        id: 'notes',
-        label: t('menu.notes'),
-        onSelect: () => {
-          openPanel('kc-notes-panel');
-          renderNotesPanel();
-        },
-      },
+      tool('home', 'menu.home', 'kc-home-panel', refreshHome),
+      tool('moderators', 'menu.moderators', 'kc-moderators-panel'),
+      tool('external-tools', 'menu.externalTools', 'kc-externaltools-panel'),
+      tool('market-events', 'menu.events', 'kc-events-panel', refreshMarketEvents),
+      tool('buildings', 'menu.buildings', 'kc-buildings-panel', refreshBuildingsPanel),
+      tool('realm-stats', 'menu.realmStats', 'kc-realmstats-panel', refreshRealmStats),
+      tool('seasons', 'menu.seasons', 'kc-seasons-panel'),
+      tool('market-prices', 'menu.prices', 'kc-prices-panel', refreshMarketPrices),
+      tool('margin', 'menu.margin', 'kc-margin-panel', refreshMarginPanel),
+      tool('notes', 'menu.notes', 'kc-notes-panel', renderNotesPanel),
       {
         id: 'calculator',
         label: t('menu.calculator'),
@@ -112,37 +68,15 @@
           toggleCalc();
         },
       },
-      {
-        id: 'customization',
-        label: t('menu.customization'),
-        onSelect: () => openPanel('kc-customization-panel'),
-      },
-      {
-        id: 'options',
-        label: t('menu.options'),
-        onSelect: () => openPanel('kc-options-panel'),
-      },
-      {
-        id: 'changelog',
-        label: t('menu.changelog'),
-        onSelect: () => {
-          openPanel('kc-changelog-panel');
-          renderChangelogPanel();
-        },
-      },
+      tool('customization', 'menu.customization', 'kc-customization-panel'),
+      tool('options', 'menu.options', 'kc-options-panel'),
+      tool('changelog', 'menu.changelog', 'kc-changelog-panel', renderChangelogPanel),
     ];
     // Bouton XP masqué : le calculateur reste accessible depuis le menu
     // (entrée ajoutée seulement dans ce cas, pour ne pas changer l'ordre habituel).
     if (!loadSettings().showXpButton) {
       const afterBuildings = items.findIndex((item) => item.id === 'buildings') + 1;
-      items.splice(afterBuildings, 0, {
-        id: 'xp',
-        label: t('xp.title'),
-        onSelect: () => {
-          openPanel('kc-xp-panel');
-          refreshXpData();
-        },
-      });
+      items.splice(afterBuildings, 0, tool('xp', 'xp.title', 'kc-xp-panel', refreshXpData));
     }
     return items;
   }
@@ -398,6 +332,16 @@
     fr: {
       'menu.openAria': 'Ouvrir le menu FoxTool',
       'menu.margin': 'Marge de vente',
+      'menu.home': 'Accueil',
+      'menu.readyOne': '1 prêt',
+      'menu.readyMany': '{count} prêts',
+      'home.phase': 'Phase',
+      'home.next': 'Prochain bâtiment',
+      'home.openMap': 'Passe par la Carte',
+      'home.prices': 'Prix suivis',
+      'home.addFavorites': 'Ajouter des favoris (★)',
+      'home.morePrices': 'Voir les {count} autres',
+      'home.reminders': 'Rappels',
       'common.save': 'Enregistrer',
       'alerts.title': 'Alertes',
       'watch.favorite': 'Ajouter ou retirer des favoris',
@@ -684,6 +628,16 @@
     en: {
       'menu.openAria': 'Open the FoxTool menu',
       'menu.margin': 'Sales margin',
+      'menu.home': 'Home',
+      'menu.readyOne': '1 ready',
+      'menu.readyMany': '{count} ready',
+      'home.phase': 'Phase',
+      'home.next': 'Next building',
+      'home.openMap': 'Visit the Map',
+      'home.prices': 'Watched prices',
+      'home.addFavorites': 'Add favorites (★)',
+      'home.morePrices': 'See {count} more',
+      'home.reminders': 'Reminders',
       'common.save': 'Save',
       'alerts.title': 'Alerts',
       'watch.favorite': 'Add to or remove from favorites',
@@ -1275,9 +1229,9 @@
       position: fixed;
       top: 108px;
       right: 16px;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
+      background: #15181E;
+      color: #EEF0F4;
+      border-radius: 12px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       z-index: 2147483000;
@@ -1302,13 +1256,11 @@
       transition-delay: 0s;
     }
     .kc-panel-title {
-      padding: 8px 16px;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      color: #9FB0C3;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
+      padding: 13px 16px 4px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #EEF0F4;
+      background: #15181E;
       display: block;
       position: sticky;
       top: 0;
@@ -1318,34 +1270,36 @@
       display: flex;
       position: sticky;
       bottom: 0;
-      background: #10151F;
+      background: #15181E;
     }
     .kc-btn {
       appearance: none;
-      border: 1px solid #3E7C74;
+      border: 1px solid #3A414D;
       background: transparent;
-      color: #EDE6D8;
+      color: #EEF0F4;
       font-size: 12px;
       padding: 6px 14px;
+      border-radius: 8px;
       cursor: pointer;
       transition: background 0.15s ease;
     }
     .kc-btn:hover {
-      background: #1B2436;
+      background: #20252E;
     }
     .kc-btn:focus-visible {
-      outline: 2px solid #E8A33D;
+      outline: 2px solid #F5A83C;
       outline-offset: 2px;
     }
     .kc-field {
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
+      background: #20252E;
+      border: 1px solid #3A414D;
+      border-radius: 8px;
+      color: #EEF0F4;
       font-size: 12px;
     }
     .kc-empty {
       font-size: 12px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     .kc-panel-controls {
       display: flex;
@@ -1377,7 +1331,7 @@
       background: rgba(232, 163, 61, 0.7);
     }
     #kc-xp-toggle:focus-visible {
-      outline: 2px solid #EDE6D8;
+      outline: 2px solid #EEF0F4;
       outline-offset: 2px;
     }
     #kc-menu-btn {
@@ -1386,35 +1340,60 @@
       right: 16px;
       width: 40px;
       height: 40px;
+      padding: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #10151F;
-      border: 1px solid #3E7C74;
-      color: #E8A33D;
+      background: rgba(21, 24, 30, 0.72);
+      border: 1px solid #4A5364;
+      border-radius: 10px;
+      color: #C3CAD9;
       cursor: pointer;
       z-index: 2147483000;
-      transition: border-color 0.15s ease, background 0.15s ease;
+      transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
     }
-    #kc-menu-btn:hover {
-      background: #1B2436;
-      border-color: #E8A33D;
+    #kc-menu-btn svg {
+      width: 24px;
+      height: 24px;
+      display: block;
+    }
+    #kc-menu-btn:hover,
+    #kc-menu-btn.kc-open {
+      color: #F5A83C;
+      border-color: #F5A83C;
+      background: #15181E;
     }
     #kc-menu-btn:focus-visible {
-      outline: 2px solid #E8A33D;
-      outline-offset: 2px;
+      outline: 2px solid #F5A83C;
+      outline-offset: -2px;
     }
-    #kc-menu-arrow {
-      display: inline-block;
-      font-size: 16px;
-      line-height: 1;
-      transition: transform 0.18s ease;
-    }
-    #kc-menu-btn.kc-open #kc-menu-arrow {
-      transform: rotate(180deg);
+    /* Point orange : un bâtiment attend d'être relancé */
+    #kc-menu-btn.kc-has-ready:not(.kc-open)::after {
+      content: '';
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #F5A83C;
     }
     #kc-menu-panel {
-      width: 260px;
+      width: 232px;
+      background: #0D0F13;
+      scrollbar-width: none;
+      transform: none;
+    }
+    #kc-menu-panel::-webkit-scrollbar {
+      display: none;
+    }
+    #kc-menu-panel.kc-open {
+      transform: none;
+      animation: kc-unfold 0.2s ease-out;
+    }
+    @keyframes kc-unfold {
+      from { clip-path: inset(0 0 100% 0); }
+      to { clip-path: inset(0 0 0 0); }
     }
     #kc-menu-list {
       list-style: none;
@@ -1424,9 +1403,9 @@
     #kc-menu-list button {
       display: flex;
       align-items: center;
-      justify-content: space-between;
       gap: 8px;
-      padding: 10px 16px;
+      height: 34px;
+      padding: 0 0 0 14px;
       font-size: 13px;
       cursor: pointer;
       width: 100%;
@@ -1437,7 +1416,139 @@
       text-align: left;
     }
     #kc-menu-list button:hover {
-      background: #1B2436;
+      background: #1D212A;
+    }
+    #kc-menu-list svg {
+      flex: 0 0 18px;
+      width: 18px;
+      height: 18px;
+      margin-right: 13px;
+      color: #B9BFCA;
+    }
+    .kc-menu-label {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kc-menu-hint {
+      font-size: 12px;
+      color: #F5A83C;
+      white-space: nowrap;
+    }
+    #kc-menu-list button[aria-pressed='true'] svg {
+      color: #F5A83C;
+    }
+    /* Un outil est ouvert : la liste se réduit à ses icônes */
+    #kc-menu-panel.kc-rail {
+      width: 44px;
+    }
+    .kc-rail .kc-menu-label,
+    .kc-rail .kc-menu-hint,
+    .kc-rail #kc-menu-phase {
+      display: none;
+    }
+    .kc-rail #kc-menu-list button {
+      padding-left: 13px;
+    }
+    .kc-panel.kc-beside {
+      right: 68px;
+      max-width: calc(100vw - 84px);
+    }
+    #kc-menu-tip {
+      position: fixed;
+      right: 66px;
+      height: 28px;
+      line-height: 28px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: #EEF0F4;
+      color: #15181E;
+      font: 500 12px/28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 2147483002;
+    }
+    #kc-home-panel {
+      width: 292px;
+    }
+    #kc-home-body {
+      padding: 6px 16px 12px;
+    }
+    #kc-home-tiles {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .kc-home-tile,
+    .kc-home-row {
+      appearance: none;
+      border: none;
+      color: inherit;
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .kc-home-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 10px 11px;
+      border-radius: 9px;
+      background: #20252E;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .kc-home-tile span {
+      color: #AEB4C0;
+    }
+    .kc-home-tile strong {
+      font-size: 15px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .kc-home-tile.kc-ready {
+      background: #F5A83C;
+      color: #1E1405;
+    }
+    .kc-home-tile.kc-ready span {
+      color: inherit;
+    }
+    #kc-home-body h3 {
+      margin: 14px 0 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #AEB4C0;
+    }
+    .kc-home-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 34px;
+      padding: 4px 0;
+      border-top: 1px solid #262B35;
+      background: transparent;
+      font-size: 13px;
+    }
+    .kc-home-row:hover .kc-home-name {
+      text-decoration: underline;
+    }
+    .kc-home-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .kc-home-value {
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+    .kc-home-tile:focus-visible,
+    .kc-home-row:focus-visible {
+      outline: 2px solid #EEF0F4;
+      outline-offset: -2px;
     }
     #kc-toast {
       position: fixed;
@@ -1445,9 +1556,9 @@
       bottom: 24px;
       width: 340px;
       max-width: calc(100vw - 48px);
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
+      background: #15181E;
+      color: #EEF0F4;
+      border-radius: 12px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       z-index: 2147483000;
@@ -1466,7 +1577,7 @@
       margin: 0 0 8px;
       font-size: 16px;
       font-weight: 600;
-      color: #EDE6D8;
+      color: #EEF0F4;
     }
     .kc-toast-text {
       margin: 0;
@@ -1491,20 +1602,20 @@
     }
     #kc-xp-track {
       height: 6px;
-      background: #1B2436;
-      border: 1px solid #3E7C74;
+      background: #20252E;
+      border: 1px solid #3A414D;
       margin-bottom: 6px;
     }
     #kc-xp-fill {
       height: 100%;
-      background: #E8A33D;
+      background: #F5A83C;
       width: 0%;
       transition: width 0.4s ease;
     }
     #kc-xp-progress-text {
       margin: 0 0 14px;
       font-size: 12px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     #kc-xp-rate,
     #kc-xp-eta {
@@ -1514,23 +1625,23 @@
     }
     #kc-xp-rate span,
     #kc-xp-eta span {
-      color: #EDE6D8;
+      color: #EEF0F4;
       font-weight: 600;
     }
     .kc-xp-stale {
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
       font-style: italic;
     }
     #kc-xp-history {
       margin-top: 10px;
       padding-top: 10px;
-      border-top: 1px solid #1B2436;
+      border-top: 1px solid #20252E;
     }
     #kc-xp-history-label {
       margin: 0 0 6px;
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     #kc-xp-sparkline {
       display: block;
@@ -1540,18 +1651,18 @@
     #kc-xp-history-empty {
       margin: 0;
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
       display: none;
     }
     #kc-xp-recreational:not(:empty) {
       margin-top: 10px;
       padding-top: 10px;
-      border-top: 1px solid #1B2436;
+      border-top: 1px solid #20252E;
     }
     .kc-xp-recreational-label {
       margin: 0 0 6px;
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     .kc-xp-recreational-row {
       display: flex;
@@ -1564,9 +1675,9 @@
     }
     .kc-xp-recreational-row input {
       width: 48px;
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
+      background: #20252E;
+      border: 1px solid #3A414D;
+      color: #EEF0F4;
       font-size: 12px;
       padding: 3px 6px;
     }
@@ -1585,15 +1696,15 @@
       flex-direction: column;
       gap: 2px;
       padding: 10px 16px;
-      color: #EDE6D8;
+      color: #EEF0F4;
       text-decoration: none;
-      border-bottom: 1px solid #1B2436;
+      border-bottom: 1px solid #20252E;
     }
     .kc-moderator-row:last-child {
       border-bottom: none;
     }
     .kc-moderator-row:hover {
-      background: #1B2436;
+      background: #20252E;
     }
     .kc-moderator-name {
       font-size: 13px;
@@ -1601,7 +1712,7 @@
     }
     .kc-moderator-sub {
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     #kc-moderators-footer {
       justify-content: flex-end;
@@ -1636,25 +1747,25 @@
       padding: 6px 8px;
       font-size: 10px;
       font-weight: 600;
-      color: #9FB0C3;
-      border-bottom: 1px solid #3E7C74;
+      color: #AEB4C0;
+      border-bottom: 1px solid #3A414D;
       position: sticky;
       top: 0;
-      background: #10151F;
+      background: #15181E;
     }
     .kc-events-table thead th:not(:first-child) {
       text-align: right;
     }
     .kc-event-row td {
       padding: 7px 8px;
-      border-bottom: 1px solid #1B2436;
+      border-bottom: 1px solid #20252E;
       white-space: nowrap;
     }
     .kc-event-row:last-child td {
       border-bottom: none;
     }
     .kc-event-resource {
-      color: #EDE6D8;
+      color: #EEF0F4;
       white-space: normal !important;
     }
     .kc-event-modifier {
@@ -1669,7 +1780,7 @@
     }
     .kc-event-until,
     .kc-event-since {
-      color: #9FB0C3;
+      color: #AEB4C0;
       text-align: right;
     }
     .kc-event-tag {
@@ -1723,11 +1834,11 @@
       align-items: center;
       gap: 8px;
       font-size: 13px;
-      color: #EDE6D8;
+      color: #EEF0F4;
       cursor: pointer;
     }
     .kc-options-row input {
-      accent-color: #E8A33D;
+      accent-color: #F5A83C;
       width: 15px;
       height: 15px;
       cursor: pointer;
@@ -1736,7 +1847,7 @@
       margin: 10px 0 0;
       font-size: 11px;
       line-height: 1.5;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     .kc-options-hue-row {
       display: flex;
@@ -1746,11 +1857,11 @@
     }
     .kc-options-hue-row input[type='range'] {
       flex: 1;
-      accent-color: #E8A33D;
+      accent-color: #F5A83C;
     }
     #kc-customization-hue-value {
       font-size: 12px;
-      color: #EDE6D8;
+      color: #EEF0F4;
       min-width: 32px;
       text-align: right;
     }
@@ -1773,7 +1884,7 @@
       width: 32px;
       height: 22px;
       padding: 0;
-      border: 1px solid #3E7C74;
+      border: 1px solid #3A414D;
       background: transparent;
       cursor: pointer;
     }
@@ -1789,7 +1900,7 @@
     }
     .kc-options-alpha-slider {
       width: 50px;
-      accent-color: #E8A33D;
+      accent-color: #F5A83C;
       cursor: pointer;
     }
     .kc-options-alpha-slider:disabled {
@@ -1799,16 +1910,16 @@
     .kc-options-reset-btn {
       appearance: none;
       margin-top: 8px;
-      border: 1px solid #3E7C74;
+      border: 1px solid #3A414D;
       background: transparent;
-      color: #EDE6D8;
+      color: #EEF0F4;
       font-size: 11px;
       padding: 5px 10px;
       cursor: pointer;
       transition: background 0.15s ease;
     }
     .kc-options-reset-btn:hover:not(:disabled) {
-      background: #1B2436;
+      background: #20252E;
     }
     .kc-options-reset-btn:disabled {
       cursor: not-allowed;
@@ -1853,7 +1964,7 @@
       color: #C7D0DB;
     }
     #kc-realmstats-total strong {
-      color: #EDE6D8;
+      color: #EEF0F4;
     }
     .kc-phase-badge {
       font-size: 10px;
@@ -1868,7 +1979,7 @@
       background: rgba(111, 191, 115, 0.15);
     }
     .kc-phase-normal {
-      color: #E8A33D;
+      color: #F5A83C;
       background: rgba(232, 163, 61, 0.15);
     }
     .kc-phase-recession {
@@ -1898,20 +2009,20 @@
       margin-bottom: 4px;
     }
     .kc-realmstats-row-name {
-      color: #EDE6D8;
+      color: #EEF0F4;
     }
     .kc-realmstats-row-value {
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     .kc-realmstats-bar-track {
       height: 6px;
-      background: #1B2436;
+      background: #20252E;
       border-radius: 3px;
       overflow: hidden;
     }
     .kc-realmstats-bar-fill {
       height: 100%;
-      background: #E8A33D;
+      background: #F5A83C;
     }
     #kc-realmstats-empty {
       padding: 16px;
@@ -1929,13 +2040,13 @@
     .kc-seasons-group-title {
       margin: 8px 0 6px;
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     .kc-season-card {
       display: flex;
       align-items: center;
       gap: 10px;
-      background: #1B2436;
+      background: #20252E;
       border-radius: 4px;
       padding: 10px 12px;
       margin-bottom: 8px;
@@ -1944,7 +2055,7 @@
       transition: background 0.15s ease;
     }
     .kc-season-card:hover {
-      background: #24304A;
+      background: #2A303A;
     }
     .kc-season-emoji {
       font-size: 22px;
@@ -1958,11 +2069,11 @@
     .kc-season-name {
       font-size: 13px;
       font-weight: 600;
-      color: #EDE6D8;
+      color: #EEF0F4;
     }
     .kc-season-dates {
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     #kc-seasons-footer {
       justify-content: flex-end;
@@ -1971,7 +2082,7 @@
     #kc-prices-hint {
       margin: 8px 16px 0;
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     #kc-prices-controls {
       padding: 10px 16px 8px;
@@ -1999,29 +2110,29 @@
       padding: 6px 8px;
       font-size: 10px;
       font-weight: 600;
-      color: #9FB0C3;
-      border-bottom: 1px solid #3E7C74;
+      color: #AEB4C0;
+      border-bottom: 1px solid #3A414D;
     }
     .kc-prices-table thead th:not(:first-child) {
       text-align: right;
     }
     .kc-prices-table td {
       padding: 6px 8px;
-      border-bottom: 1px solid #1B2436;
+      border-bottom: 1px solid #20252E;
     }
     .kc-price-resource {
-      color: #EDE6D8;
+      color: #EEF0F4;
     }
     .kc-price-resource a {
       color: inherit;
       text-decoration: none;
     }
     .kc-price-resource a:hover {
-      color: #E8A33D;
+      color: #F5A83C;
       text-decoration: underline;
     }
     .kc-price-value {
-      color: #9FB0C3;
+      color: #AEB4C0;
       text-align: right;
       white-space: nowrap;
     }
@@ -2060,7 +2171,7 @@
       align-items: center;
       gap: 8px;
       padding: 7px 0;
-      border-bottom: 1px solid #1B2436;
+      border-bottom: 1px solid #20252E;
       text-decoration: none;
       color: inherit;
     }
@@ -2070,14 +2181,14 @@
     .kc-building-name {
       flex: 1;
       font-size: 12px;
-      color: #EDE6D8;
+      color: #EEF0F4;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .kc-building-remaining {
       font-size: 11px;
-      color: #9FB0C3;
+      color: #AEB4C0;
       white-space: nowrap;
     }
     .kc-phase-recreational {
@@ -2099,7 +2210,7 @@
     }
     .kc-changelog-version {
       padding: 10px 0;
-      border-bottom: 1px solid #1B2436;
+      border-bottom: 1px solid #20252E;
     }
     .kc-changelog-version:last-child {
       border-bottom: none;
@@ -2108,7 +2219,7 @@
       margin: 0 0 6px;
       font-size: 13px;
       font-weight: 600;
-      color: #E8A33D;
+      color: #F5A83C;
     }
     .kc-changelog-version ul {
       margin: 0;
@@ -2139,20 +2250,20 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #9FB0C3;
+      background: #20252E;
+      border: 1px solid #3A414D;
+      color: #AEB4C0;
       font-size: 12px;
       padding: 4px 10px;
       cursor: pointer;
     }
     .kc-notes-tab:hover {
-      color: #EDE6D8;
+      color: #EEF0F4;
     }
     .kc-notes-tab.kc-active {
-      background: #E8A33D;
-      border-color: #E8A33D;
-      color: #10151F;
+      background: #F5A83C;
+      border-color: #F5A83C;
+      color: #15181E;
       font-weight: 600;
     }
     .kc-notes-add {
@@ -2166,16 +2277,16 @@
       width: 100%;
       height: 220px;
       resize: vertical;
-      background: #1B2436;
-      border: 1px solid #3E7C74;
-      color: #EDE6D8;
+      background: #20252E;
+      border: 1px solid #3A414D;
+      color: #EEF0F4;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       font-size: 13px;
       line-height: 1.45;
       padding: 8px;
     }
     #kc-notes-text:focus {
-      outline: 2px solid #E8A33D;
+      outline: 2px solid #F5A83C;
       outline-offset: 1px;
     }
     #kc-notes-backup-row {
@@ -2211,7 +2322,7 @@
       cursor: not-allowed;
     }
     .kc-notes-tab:focus-visible {
-      outline: 2px solid #E8A33D;
+      outline: 2px solid #F5A83C;
       outline-offset: 2px;
     }
     #kc-calc {
@@ -2219,9 +2330,9 @@
       left: 24px;
       top: 140px;
       width: 232px;
-      background: #10151F;
-      color: #EDE6D8;
-      border-left: 4px solid #E8A33D;
+      background: #15181E;
+      color: #EEF0F4;
+      border-radius: 12px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       z-index: 2147482999;
@@ -2233,8 +2344,8 @@
       align-items: center;
       justify-content: space-between;
       padding: 6px 6px 6px 12px;
-      background: #1B2436;
-      border-bottom: 1px solid #3E7C74;
+      background: #20252E;
+      border-bottom: 1px solid #3A414D;
       cursor: grab;
       touch-action: none;
     }
@@ -2245,7 +2356,7 @@
       font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
       font-size: 11px;
       letter-spacing: 0.02em;
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     #kc-calc-close {
       appearance: none;
@@ -2254,27 +2365,27 @@
       padding: 0;
       border: none;
       background: transparent;
-      color: #9FB0C3;
+      color: #AEB4C0;
       font-size: 18px;
       line-height: 1;
       cursor: pointer;
     }
     #kc-calc-close:hover {
-      color: #EDE6D8;
+      color: #EEF0F4;
       background: rgba(224, 107, 107, 0.35);
     }
     #kc-calc-close:focus-visible {
-      outline: 2px solid #E8A33D;
+      outline: 2px solid #F5A83C;
     }
     #kc-calc-screen {
       padding: 10px 12px 6px;
       text-align: right;
-      background: #10151F;
+      background: #15181E;
     }
     #kc-calc-expr {
       min-height: 16px;
       font-size: 12px;
-      color: #9FB0C3;
+      color: #AEB4C0;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -2300,41 +2411,41 @@
     .kc-calc-key {
       appearance: none;
       height: 38px;
-      border: 1px solid #3E7C74;
-      background: #1B2436;
-      color: #EDE6D8;
+      border: 1px solid #3A414D;
+      background: #20252E;
+      color: #EEF0F4;
       font-size: 15px;
       cursor: pointer;
       transition: background 0.12s ease;
     }
     .kc-calc-key:hover {
-      background: #25324A;
+      background: #2A303A;
     }
     .kc-calc-key:active {
-      background: #2F4160;
+      background: #2A303A;
     }
     .kc-calc-fn {
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     .kc-calc-op {
-      color: #E8A33D;
+      color: #F5A83C;
       font-weight: 600;
     }
     .kc-calc-eq {
-      background: #E8A33D;
-      border-color: #E8A33D;
-      color: #10151F;
+      background: #F5A83C;
+      border-color: #F5A83C;
+      color: #15181E;
       font-weight: 700;
     }
     .kc-calc-eq:hover {
       background: #F0B35A;
     }
     .kc-calc-key:focus-visible {
-      outline: 2px solid #E8A33D;
+      outline: 2px solid #F5A83C;
       outline-offset: 1px;
     }
     #kc-menu-list button:focus-visible {
-      outline: 2px solid #E8A33D;
+      outline: 2px solid #F5A83C;
       outline-offset: -2px;
     }
     .kc-diag-row {
@@ -2343,13 +2454,13 @@
       gap: 12px;
       padding: 6px 0;
       font-size: 12px;
-      border-bottom: 1px solid #1B2436;
+      border-bottom: 1px solid #20252E;
     }
     .kc-diag-ok {
       color: #6FBF73;
     }
     .kc-diag-off {
-      color: #9FB0C3;
+      color: #AEB4C0;
     }
     .kc-diag-warn {
       color: #E06B6B;
@@ -2393,7 +2504,7 @@
     }
     .kc-best td:first-child::after {
       content: ' ★';
-      color: #E8A33D;
+      color: #F5A83C;
     }
     #kc-margin-footer {
       display: flex;
@@ -2405,7 +2516,7 @@
       appearance: none;
       border: none;
       background: transparent;
-      color: #9FB0C3;
+      color: #AEB4C0;
       font: inherit;
       line-height: 1;
       padding: 4px;
@@ -2419,7 +2530,7 @@
       text-decoration: underline;
     }
     .kc-icon-btn.kc-on {
-      color: #E8A33D;
+      color: #F5A83C;
     }
     [data-alert]:not(.kc-on) {
       filter: grayscale(1);
@@ -2429,7 +2540,7 @@
     .kc-link-btn:focus-visible,
     .kc-theme-btn:focus-visible,
     #kc-next:focus-visible {
-      outline: 2px solid #E8A33D;
+      outline: 2px solid #F5A83C;
       outline-offset: 1px;
     }
     .kc-prices-table td.kc-price-star {
@@ -2437,7 +2548,7 @@
       padding: 2px;
     }
     .kc-alert-editor td {
-      background: #1B2436;
+      background: #20252E;
     }
     .kc-alert-editor label {
       display: inline-block;
@@ -2446,9 +2557,6 @@
     }
     .kc-alert-editor .kc-field {
       width: 70px;
-    }
-    #kc-menu-phase {
-      float: right;
     }
     .kc-block-field {
       display: block;
@@ -2502,9 +2610,9 @@
       right: 16px;
       max-width: calc(100vw - 32px);
       padding: 6px 12px;
-      border: 1px solid #3E7C74;
-      background: rgba(16, 21, 31, 0.92);
-      color: #EDE6D8;
+      border: 1px solid #3A414D;
+      background: rgba(21, 24, 30, 0.92);
+      color: #EEF0F4;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       font-size: 12px;
       font-variant-numeric: tabular-nums;
@@ -2526,6 +2634,36 @@
     .kc-picking * {
       cursor: crosshair !important;
     }
+    .kc-panel-controls > * {
+      flex: 1 1 0;
+      min-width: 0; /* sinon la liste de tri dépasse du panneau */
+    }
+    .kc-options-reset-btn,
+    .kc-notes-tab,
+    #kc-notes-text,
+    .kc-calc-key,
+    .kc-theme-btn,
+    #kc-next {
+      border-radius: 8px;
+    }
+    #kc-margin-body .kc-field,
+    #kc-notes-reminder {
+      padding: 4px 6px;
+      border-radius: 6px;
+    }
+    #kc-calc-header {
+      background: transparent;
+      border-bottom: none;
+    }
+    #kc-calc-title {
+      font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: normal;
+      color: #EEF0F4;
+    }
+    /* À sa place d'origine, l'étiquette dépasserait derrière la liste ouverte */
+    #kc-menu-panel.kc-open ~ #kc-next:not([style*='left']) {
+      visibility: hidden;
+    }
     /* Téléphone ou fenêtre étroite : les panneaux prennent toute la largeur */
     @media (max-width: 480px) {
       .kc-panel:not(#kc-menu-panel) {
@@ -2533,6 +2671,10 @@
         right: 8px;
         width: auto;
         max-width: none;
+      }
+      #kc-menu-panel.kc-rail,
+      #kc-menu-tip {
+        display: none; /* pas la place d'afficher la liste à côté du panneau */
       }
       .kc-panel input:not([type='checkbox']):not([type='range']):not([type='color']):not([type='file']),
       .kc-panel select,
@@ -2553,6 +2695,9 @@
       .kc-panel {
         transition: opacity 0.3s ease;
         transform: none;
+      }
+      #kc-menu-panel.kc-open {
+        animation: none;
       }
     }
   `;
@@ -2580,7 +2725,8 @@
     panel.className = 'kc-panel';
     panel.tabIndex = -1;
     panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-labelledby', id === 'kc-menu-panel' ? 'kc-menu-header' : id.replace(/-panel$/, '-status'));
+    if (id === 'kc-menu-panel') panel.setAttribute('aria-label', 'FoxTool');
+    else panel.setAttribute('aria-labelledby', id.replace(/-panel$/, '-status'));
     ['keydown', 'keyup', 'keypress'].forEach((type) => {
       panel.addEventListener(type, (e) => {
         e.stopPropagation();
@@ -2810,6 +2956,24 @@
       fr: ['Correctif : la phase économique pouvait rester absente du menu pendant 30 minutes après l\'installation.'],
       en: ['Fix: the economic phase could stay missing from the menu for 30 minutes after installing.'],
     },
+    '1.38.0': {
+      fr: [
+        'Nouvelle interface, plus discrète : une petite tête de renard remplace la flèche, et se déplie en liste d\'outils avec icônes.',
+        'Un outil ouvert réduit la liste à ses icônes : tu passes de l\'un à l\'autre en un clic. Un second clic sur l\'icône referme l\'outil.',
+        'Nouvel Accueil : phase économique, prochain bâtiment, prix favoris et rappels au même endroit.',
+        'Un point orange sur le renard signale un bâtiment prêt à relancer.',
+      ],
+      en: [
+        'New, more discreet interface: a small fox head replaces the arrow and unfolds into a list of tools with icons.',
+        'Opening a tool shrinks the list to its icons, so you can switch tools in one click. Click the icon again to close the tool.',
+        'New Home panel: economic phase, next building, favorite prices and reminders in one place.',
+        'An orange dot on the fox means a building is ready to restart.',
+      ],
+    },
+    '1.38.1': {
+      fr: ['Un léger cadre autour de la tête de renard, pour repérer tout de suite où cliquer.'],
+      en: ['A light frame around the fox head, so it is clear where to click.'],
+    },
   };
 
   // Panneau « Nouveautés » : historique complet des changements, consultable
@@ -2853,7 +3017,7 @@
   function createChangelogPanel() {
     const panel = newPanel('kc-changelog-panel');
     panel.innerHTML = `
-      <span id="kc-changelog-status" class="kc-panel-title">FoxTool — ${t('changelog.title')}</span>
+      <span id="kc-changelog-status" class="kc-panel-title">${t('changelog.title')}</span>
       <div id="kc-changelog-list"></div>
       <div id="kc-changelog-footer" class="kc-panel-footer">
         <button id="kc-changelog-close" type="button" class="kc-btn">${t('common.close')}</button>
@@ -3328,6 +3492,7 @@
     el.textContent = phase ? phaseLabel(phase) : '';
     el.className = phase ? `kc-phase-badge ${PHASE_CLASSES[phase.toLowerCase()] || 'kc-phase-normal'}` : '';
     el.title = phase ? t('phase.tooltip') : '';
+    renderHome();
   }
 
   // Une fois par minute : ne demande que ce qui est utile, et rarement.
@@ -3516,7 +3681,7 @@
   function createPricesPanel() {
     const panel = newPanel('kc-prices-panel');
     panel.innerHTML = `
-      <span id="kc-prices-status" class="kc-panel-title">FoxTool — ${t('prices.title')}</span>
+      <span id="kc-prices-status" class="kc-panel-title">${t('prices.title')}</span>
       <p id="kc-prices-hint">${t('prices.hint')}</p>
       <div id="kc-prices-controls" class="kc-panel-controls">
         <input type="text" id="kc-prices-search" class="kc-field" placeholder="${t('prices.searchPlaceholder')}" />
@@ -3550,6 +3715,134 @@
     });
     panel.querySelector('#kc-prices-refresh').addEventListener('click', () => refreshMarketPrices());
     panel.querySelector('#kc-prices-close').addEventListener('click', dismissPanels);
+  }
+
+  // --- Accueil : l'essentiel des autres outils au même endroit ---
+
+  const HOME_PRICES_MAX_AGE_MS = 60 * 1000;
+  const HOME_MAX_PRICES = 5;
+  const HOME_MAX_REMINDERS = 3;
+  const homeState = { realmId: null, language: null, at: 0, items: null, failed: false, loading: false, html: '' };
+
+  function homePricesHtml() {
+    const watched = getWatched(currentRealmId);
+    const kinds = Object.keys(watched);
+    if (kinds.length === 0) return `<button type="button" class="kc-home-row" data-go="prices"><span class="kc-home-name">${t('home.addFavorites')}</span></button>`;
+    const isCurrent = homeState.items && homeState.realmId === currentRealmId && homeState.language === currentLanguage;
+    if (!isCurrent) return `<p class="kc-empty">${t(homeState.failed ? 'common.loadFailed' : 'common.loading')}</p>`;
+    const items = homeState.items.filter((it) => watched[it.kind]).sort((a, b) => a.name.localeCompare(b.name));
+    const rows = items.slice(0, HOME_MAX_PRICES).map(
+      (it) => `
+        <button type="button" class="kc-home-row" data-go="prices">
+          <span class="kc-home-name">${escapeHtml(it.name)}</span>
+          <span class="kc-home-value">$${formatTickerPrice(it.price)}</span>
+          <span class="kc-price-trend ${it.isUp ? 'kc-positive' : 'kc-negative'}">${it.isUp ? '↗' : '↘'}</span>
+        </button>`
+    );
+    const hidden = items.length - rows.length;
+    if (hidden > 0) rows.push(`<button type="button" class="kc-home-row" data-go="prices"><span class="kc-home-name">${t('home.morePrices', { count: hidden })}</span></button>`);
+    return rows.join('');
+  }
+
+  function formatReminder(time) {
+    const date = new Date(time);
+    const hour = date.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' });
+    if (date.toDateString() === new Date(Date.now()).toDateString()) return hour;
+    return `${date.toLocaleDateString(localeTag(), { day: 'numeric', month: 'short' })} ${hour}`;
+  }
+
+  function homeHtml() {
+    const phase = currentRealmId == null ? null : loadPhase(currentRealmId);
+    const next = currentRealmId == null ? null : nextBuilding();
+    const waitText = next && next.next ? `${next.next.name}, ${next.wait}` : '';
+    const readyCount = next ? next.ready.length : 0;
+    const readyText = readyCount > 0 ? t(readyCount > 1 ? 'next.readyMany' : 'next.readyOne', { count: readyCount, name: next.ready[0].name }) : '';
+    const reminders = notesState.tabs
+      .filter((tab) => tab.reminder)
+      .sort((a, b) => a.reminder - b.reminder)
+      .slice(0, HOME_MAX_REMINDERS);
+    return `
+      <div id="kc-home-tiles">
+        <button type="button" class="kc-home-tile" data-go="stats">
+          <span>${t('home.phase')}</span><strong>${phase ? escapeHtml(phaseLabel(phase)) : '—'}</strong>
+        </button>
+        <button type="button" class="kc-home-tile${readyText ? ' kc-ready' : ''}" data-go="buildings">
+          <span>${t('home.next')}</span><strong>${escapeHtml(readyText || waitText || '—')}</strong>
+          ${readyText && waitText ? `<span>${escapeHtml(waitText)}</span>` : ''}
+          ${next ? '' : `<span>${t('home.openMap')}</span>`}
+        </button>
+      </div>
+      <h3>${t('home.prices')}</h3>
+      ${currentRealmId == null ? `<p class="kc-empty">${t('common.waitingGameData')}</p>` : homePricesHtml()}
+      ${reminders.length > 0 ? `<h3>${t('home.reminders')}</h3>` : ''}
+      ${reminders
+        .map(
+          (tab) => `
+        <button type="button" class="kc-home-row" data-note="${escapeHtml(tab.id)}">
+          <span class="kc-home-name">${escapeHtml(tab.text.trim().split('\n')[0] || tab.name)}</span>
+          <span class="kc-home-value">${formatReminder(tab.reminder)}</span>
+        </button>`
+        )
+        .join('')}
+    `;
+  }
+
+  function renderHome() {
+    const body = document.getElementById('kc-home-body');
+    if (!body || !document.getElementById('kc-home-panel').classList.contains('kc-open')) return;
+    const html = homeHtml();
+    if (html === homeState.html && body.childElementCount > 0) return; // rien de neuf : on ne touche pas au bouton en cours d'utilisation
+    homeState.html = html;
+    body.innerHTML = html;
+  }
+
+  function refreshHome() {
+    renderHome();
+    if (currentRealmId == null || homeState.loading || Object.keys(getWatched(currentRealmId)).length === 0) return;
+    const realmId = currentRealmId;
+    const language = currentLanguage;
+    if (homeState.items && homeState.realmId === realmId && homeState.language === language && Date.now() - homeState.at < HOME_PRICES_MAX_AGE_MS) return;
+    homeState.loading = true;
+    homeState.failed = false;
+    Promise.all([fetchMarketTicker(realmId), fetchResourceNames(realmId)])
+      .then(([ticker, names]) => {
+        const items = ticker.map((it) => ({ kind: it.kind, name: names[it.kind] || t('prices.resourceFallback', { kind: it.kind }), price: it.price, isUp: it.is_up }));
+        Object.assign(homeState, { items, realmId, language, at: Date.now() });
+      })
+      .catch((err) => {
+        console.error("[FoxTool] Échec du chargement des prix de l'Accueil :", err);
+        homeState.failed = true;
+      })
+      .finally(() => {
+        homeState.loading = false;
+        renderHome();
+      });
+  }
+
+  function onHomeClick(e) {
+    const target = e.target.closest('[data-go], [data-note]');
+    if (!target) return;
+    if (target.dataset.note) {
+      if (!openPanel('kc-notes-panel')) return;
+      flushNotesSave();
+      if (notesState.tabs.some((tab) => tab.id === target.dataset.note)) notesState.active = target.dataset.note;
+      saveNotesState();
+      renderNotesPanel();
+    } else if (target.dataset.go === 'prices') {
+      if (openPanel('kc-prices-panel')) refreshMarketPrices();
+    } else if (target.dataset.go === 'buildings') {
+      if (openPanel('kc-buildings-panel')) refreshBuildingsPanel();
+    } else if (openPanel('kc-realmstats-panel')) refreshRealmStats();
+  }
+
+  function createHomePanel() {
+    const panel = newPanel('kc-home-panel');
+    panel.innerHTML = `
+      <span id="kc-home-status" class="kc-panel-title">${t('menu.home')}</span>
+      <div id="kc-home-body"></div>
+    `;
+    document.body.appendChild(panel);
+    panel.querySelector('#kc-home-body').addEventListener('click', onHomeClick);
   }
 
   // --- Marge de vente : Bourse ou contrat ---
@@ -3740,7 +4033,7 @@
       </label>
     `;
     panel.innerHTML = `
-      <span id="kc-margin-status" class="kc-panel-title">FoxTool — ${t('margin.title')}</span>
+      <span id="kc-margin-status" class="kc-panel-title">${t('margin.title')}</span>
       <div id="kc-margin-body">
         <p id="kc-margin-page" class="kc-options-hint" role="status"></p>
         <label class="kc-margin-row">
@@ -4011,6 +4304,8 @@
   }
 
   function renderNextBuilding() {
+    renderMenuReady();
+    renderHome();
     const mode = loadSettings().nextBuildingDisplay;
     const info = currentRealmId == null ? null : nextBuilding();
     const readyText = info && info.ready.length > 0 ? t(info.ready.length > 1 ? 'next.readyMany' : 'next.readyOne', { count: info.ready.length, name: info.ready[0].name }) : '';
@@ -4123,6 +4418,7 @@
     const isOpen = (id) => document.getElementById(id)?.classList.contains('kc-open');
     pollMapOverview(); // le compteur de bâtiments est propre à chaque royaume
     pollMarketWatch();
+    if (isOpen('kc-home-panel')) refreshHome();
     if (isOpen('kc-margin-panel')) refreshMarginPanel();
     if (isOpen('kc-events-panel')) refreshMarketEvents();
     if (isOpen('kc-prices-panel')) refreshMarketPrices();
@@ -4253,7 +4549,7 @@
   function createXpPanel() {
     const panel = newPanel('kc-xp-panel');
     panel.innerHTML = `
-      <span id="kc-xp-status" class="kc-panel-title">FoxTool — ${t('xp.title')}</span>
+      <span id="kc-xp-status" class="kc-panel-title">${t('xp.title')}</span>
       <div id="kc-xp-body">
         <p id="kc-xp-level">${t('xp.levelPlaceholder')}</p>
         <div id="kc-xp-track"><div id="kc-xp-fill"></div></div>
@@ -4355,7 +4651,7 @@
   function createBuildingsPanel() {
     const panel = newPanel('kc-buildings-panel');
     panel.innerHTML = `
-      <span id="kc-buildings-status" class="kc-panel-title">FoxTool — ${t('buildings.title')}</span>
+      <span id="kc-buildings-status" class="kc-panel-title">${t('buildings.title')}</span>
       <div id="kc-buildings-controls" class="kc-panel-controls">
         <input type="text" id="kc-buildings-search" class="kc-field" placeholder="${t('buildings.searchPlaceholder')}" />
         <select id="kc-buildings-sort" class="kc-field">
@@ -4634,7 +4930,7 @@
   function createNotesPanel() {
     const panel = newPanel('kc-notes-panel');
     panel.innerHTML = `
-      <span id="kc-notes-status" class="kc-panel-title">FoxTool — ${t('notes.title')}</span>
+      <span id="kc-notes-status" class="kc-panel-title">${t('notes.title')}</span>
       <div id="kc-notes-tabs"></div>
       <div id="kc-notes-body">
         <textarea id="kc-notes-text" maxlength="${NOTES_MAX_TEXT_LENGTH}" placeholder="${t('notes.placeholder')}" spellcheck="false"></textarea>
@@ -5388,7 +5684,7 @@
   function createEventsPanel() {
     const panel = newPanel('kc-events-panel');
     panel.innerHTML = `
-      <span id="kc-events-status" class="kc-panel-title">FoxTool — ${t('events.title')}</span>
+      <span id="kc-events-status" class="kc-panel-title">${t('events.title')}</span>
       <div id="kc-events-body">
         <p id="kc-events-empty" class="kc-empty">${t('events.openToLoad')}</p>
       </div>
@@ -5568,7 +5864,7 @@
     const panel = newPanel('kc-options-panel');
     const settings = loadSettings();
     panel.innerHTML = `
-      <span id="kc-options-status" class="kc-panel-title">FoxTool — ${t('options.title')}</span>
+      <span id="kc-options-status" class="kc-panel-title">${t('options.title')}</span>
       <div id="kc-options-body">
         <label class="kc-options-row">
           <input type="checkbox" id="kc-options-restaurants" ${settings.hasRestaurants ? 'checked' : ''} />
@@ -5755,7 +6051,7 @@
     const settings = loadSettings();
     const hasCustomBg = !!loadCustomBackground();
     panel.innerHTML = `
-      <span id="kc-customization-status" class="kc-panel-title">FoxTool — ${t('customization.title')}</span>
+      <span id="kc-customization-status" class="kc-panel-title">${t('customization.title')}</span>
       <div id="kc-customization-body">
         <div id="kc-customization-backup-row">
           <button id="kc-customization-export" type="button" class="kc-options-reset-btn">${t('customization.export')}</button>
@@ -6145,7 +6441,7 @@
   function createRealmStatsPanel() {
     const panel = newPanel('kc-realmstats-panel');
     panel.innerHTML = `
-      <span id="kc-realmstats-status" class="kc-panel-title">FoxTool — ${t('realmStats.title')}</span>
+      <span id="kc-realmstats-status" class="kc-panel-title">${t('realmStats.title')}</span>
       <div id="kc-realmstats-summary">
         <span id="kc-realmstats-total">—</span>
         <span id="kc-realmstats-phase" class="kc-phase-badge kc-phase-normal" style="display:none"></span>
@@ -6203,7 +6499,7 @@
   function createSeasonsPanel() {
     const panel = newPanel('kc-seasons-panel');
     panel.innerHTML = `
-      <span id="kc-seasons-status" class="kc-panel-title">FoxTool — ${t('seasons.title')}</span>
+      <span id="kc-seasons-status" class="kc-panel-title">${t('seasons.title')}</span>
       <div id="kc-seasons-body">
         <p class="kc-options-hint">${t('seasons.yearHint')}</p>
         <p class="kc-seasons-group-title">${t('seasons.production')}</p>
@@ -6233,7 +6529,7 @@
   function createModeratorsPanel() {
     const panel = newPanel('kc-moderators-panel');
     panel.innerHTML = `
-      <span id="kc-moderators-status" class="kc-panel-title">FoxTool — ${t('moderators.title')}</span>
+      <span id="kc-moderators-status" class="kc-panel-title">${t('moderators.title')}</span>
       <div id="kc-moderators-body">
         ${MODERATORS_DATA.map(renderModeratorRow).join('')}
       </div>
@@ -6259,7 +6555,7 @@
   function createExternalToolsPanel() {
     const panel = newPanel('kc-externaltools-panel');
     panel.innerHTML = `
-      <span id="kc-externaltools-status" class="kc-panel-title">FoxTool — ${t('externalTools.title')}</span>
+      <span id="kc-externaltools-status" class="kc-panel-title">${t('externalTools.title')}</span>
       <div id="kc-externaltools-body">
         ${EXTERNAL_TOOLS_DATA.map(renderExternalToolRow).join('')}
       </div>
@@ -6277,6 +6573,7 @@
   // au chargement du jeu pour des outils qu'on n'ouvrira peut-être pas.
   const PANEL_FACTORIES = {
     'kc-menu-panel': createMenu,
+    'kc-home-panel': createHomePanel,
     'kc-xp-panel': createXpPanel,
     'kc-moderators-panel': createModeratorsPanel,
     'kc-externaltools-panel': createExternalToolsPanel,
@@ -6293,12 +6590,29 @@
   };
   const OVERLAY_PANEL_IDS = Object.keys(PANEL_FACTORIES);
 
-  function closeAllPanels() {
-    OVERLAY_PANEL_IDS.forEach((id) => document.getElementById(id)?.classList.remove('kc-open'));
+  function isMenuOpen() {
+    return !!document.getElementById('kc-menu-panel')?.classList.contains('kc-open');
+  }
+
+  // Met le renard et la liste d'accord avec le panneau ouvert (null = aucun).
+  function syncMenu(openToolId) {
+    const open = isMenuOpen();
     const menuBtn = document.getElementById('kc-menu-btn');
-    menuBtn?.classList.remove('kc-open');
-    menuBtn?.setAttribute('aria-expanded', 'false');
+    menuBtn?.classList.toggle('kc-open', open);
+    menuBtn?.setAttribute('aria-expanded', String(open));
+    document.getElementById('kc-menu-panel')?.classList.toggle('kc-rail', open && !!openToolId);
+    document.querySelectorAll('#kc-menu-list button[data-panel]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.panel === openToolId));
+    });
+    hideMenuTip();
+  }
+
+  function closeAllPanels({ keepMenu = false } = {}) {
+    OVERLAY_PANEL_IDS.forEach((id) => {
+      if (!keepMenu || id !== 'kc-menu-panel') document.getElementById(id)?.classList.remove('kc-open');
+    });
     document.getElementById('kc-xp-toggle')?.setAttribute('aria-expanded', 'false');
+    syncMenu(null);
   }
 
   // Fermeture demandée par le joueur (bouton Fermer, Échap) : au clavier, on
@@ -6310,13 +6624,17 @@
   }
 
   // Ouvre le panneau, ou le ferme s'il l'était déjà. Renvoie true s'il est ouvert.
+  // Un outil choisi dans la liste s'ouvre à côté d'elle ; le refermer la rouvre en entier.
   function openPanel(id) {
     if (!document.getElementById(id)) PANEL_FACTORIES[id]();
     const el = document.getElementById(id);
     const willOpen = !el.classList.contains('kc-open');
-    closeAllPanels();
+    const keepMenu = id !== 'kc-menu-panel' && isMenuOpen();
+    closeAllPanels({ keepMenu });
     if (willOpen) {
+      el.classList.toggle('kc-beside', keepMenu);
       el.classList.add('kc-open');
+      syncMenu(id === 'kc-menu-panel' ? null : id);
       el.focus({ preventScroll: true });
     }
     return willOpen;
@@ -6398,49 +6716,103 @@
 
   // --- Bouton + menu déroulant persistant ---
 
+  const FOX_ICON =
+    '<svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M3 4l8 6h10l8-6-1 14-12 11L4 18z"/><path d="M9 17l4 2-3 1zM23 17l-4 2 3 1z" fill="#0D0F13"/></svg>';
+  const MENU_ICONS = {
+    home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
+    moderators: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z',
+    'external-tools': 'M14 5h5v5M19 5l-8 8M17 14v5H5V7h5',
+    'market-events': 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+    buildings: 'M4 21V10l6-4v15M10 21h10V11l-10-3M14 14h2M14 17h2',
+    xp: 'M12 20V5M6 11l6-6 6 6',
+    'realm-stats': 'M5 20v-7M12 20V5M19 20v-10',
+    seasons: 'M12 3v18M3 12h18M6 6l12 12M18 6L6 18',
+    'market-prices': 'M4 17l5-6 4 3 7-9M15 5h5v5',
+    margin: 'M5 19L19 5M7.5 5.5a2 2 0 100 4 2 2 0 000-4zM16.5 14.5a2 2 0 100 4 2 2 0 000-4z',
+    notes: 'M6 3h9l4 4v14H6zM9 11h7M9 15h7',
+    calculator: 'M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01',
+    customization: 'M12 3a9 9 0 100 18c2 0 2-2 1-3s0-3 2-3h3c2 0 3-2 3-4 0-5-4-8-9-8zM8 10h.01M12 7h.01M16 10h.01',
+    options: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
+    changelog: 'M12 3l2.5 6.500L21 12l-6.500 2.500L12 21l-2.500-6.500L3 12l6.500-2.500z',
+  };
+
   function fillMenuList(list) {
     list.innerHTML = '';
     getMenuItems().forEach((item) => {
       const li = document.createElement('li');
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = item.label;
+      btn.setAttribute('aria-label', item.label);
+      if (item.panelId) {
+        btn.dataset.panel = item.panelId;
+        btn.setAttribute('aria-pressed', 'false');
+      }
+      const hint = { home: '<span id="kc-menu-phase"></span>', buildings: '<span id="kc-menu-ready" class="kc-menu-hint"></span>' }[item.id] || '';
+      btn.innerHTML = `<span class="kc-menu-label">${escapeHtml(item.label)}</span>${hint}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${MENU_ICONS[item.id]}"/></svg>`;
       btn.addEventListener('click', () => item.onSelect());
+      btn.addEventListener('mouseenter', () => showMenuTip(btn, item.label));
+      btn.addEventListener('mouseleave', hideMenuTip);
+      btn.addEventListener('focus', () => showMenuTip(btn, item.label));
+      btn.addEventListener('blur', hideMenuTip);
       li.appendChild(btn);
       list.appendChild(li);
     });
+    renderMenuPhase();
+    renderMenuReady();
   }
 
   function refreshMenuList() {
     const list = document.getElementById('kc-menu-list');
-    if (list) fillMenuList(list);
+    if (!list) return;
+    fillMenuList(list);
+    syncMenu(document.querySelector('.kc-panel.kc-open:not(#kc-menu-panel)')?.id || null);
+  }
+
+  // Nom de l'outil au survol, quand la liste est réduite à ses icônes. Hors de
+  // la liste, qui défile sur les petits écrans et le couperait.
+  function showMenuTip(btn, label) {
+    if (!document.getElementById('kc-menu-panel')?.classList.contains('kc-rail')) return;
+    hideMenuTip();
+    const tip = document.createElement('div');
+    tip.id = 'kc-menu-tip';
+    tip.setAttribute('aria-hidden', 'true');
+    tip.textContent = label;
+    tip.style.top = `${Math.round(btn.getBoundingClientRect().top + 3)}px`;
+    document.body.appendChild(tip);
+  }
+
+  function hideMenuTip() {
+    document.getElementById('kc-menu-tip')?.remove();
+  }
+
+  // Bâtiments à relancer : point sur le renard replié, nombre dans la liste.
+  function renderMenuReady() {
+    const count = currentRealmId == null ? 0 : nextBuilding()?.ready.length || 0;
+    const text = count === 0 ? '' : t(count > 1 ? 'menu.readyMany' : 'menu.readyOne', { count });
+    const btn = document.getElementById('kc-menu-btn');
+    btn?.classList.toggle('kc-has-ready', count > 0);
+    btn?.setAttribute('aria-label', t('menu.openAria') + (text ? ` (${t('menu.buildings')} : ${text})` : ''));
+    const hint = document.getElementById('kc-menu-ready');
+    if (hint) hint.textContent = text;
   }
 
   function createMenu() {
     const btn = document.createElement('button');
     btn.id = 'kc-menu-btn';
     btn.type = 'button';
-    btn.innerHTML = '<span id="kc-menu-arrow">▾</span>';
-    btn.setAttribute('aria-label', t('menu.openAria'));
+    btn.innerHTML = FOX_ICON;
+    btn.title = 'FoxTool';
     btn.setAttribute('aria-expanded', 'false');
 
     const panel = newPanel('kc-menu-panel');
-    panel.innerHTML = `
-      <div id="kc-menu-header" class="kc-panel-title">FoxTool<span id="kc-menu-phase"></span></div>
-      <ul id="kc-menu-list"></ul>
-    `;
-
-    fillMenuList(panel.querySelector('#kc-menu-list'));
-
+    panel.innerHTML = '<ul id="kc-menu-list"></ul>';
     document.body.appendChild(btn);
     document.body.appendChild(panel);
-    renderMenuPhase();
+    fillMenuList(panel.querySelector('#kc-menu-list'));
 
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const isOpen = openPanel('kc-menu-panel');
-      btn.classList.toggle('kc-open', isOpen);
-      btn.setAttribute('aria-expanded', String(isOpen));
+      openPanel('kc-menu-panel');
     });
   }
 
@@ -6465,12 +6837,14 @@
   function rebuildAllPanels(panelToOpen) {
     flushNotesSave(); // une frappe en cours ne doit pas disparaître avec son panneau
     setPicking(false);
+    const menuWasOpen = isMenuOpen();
     [...OVERLAY_PANEL_IDS, 'kc-menu-btn', 'kc-xp-toggle', 'kc-calc', 'kc-next'].forEach((id) => document.getElementById(id)?.remove());
     createMenu();
     createXpToggleButton();
     positionXpToggleButton();
     if (calcUi.open) createCalcWidget();
     renderNextBuilding();
+    if (menuWasOpen) openPanel('kc-menu-panel');
     openPanel(panelToOpen);
   }
 
